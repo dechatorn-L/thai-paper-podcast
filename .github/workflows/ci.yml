@@ -1,0 +1,75 @@
+name: CI — Lint, Regression Tests, Frontend Build & Docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests:
+    name: Backend (Ruff + Thai NLP Regression + FFmpeg Integration)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
+      - name: Set up Python 3.11 & uv
+        uses: astral-sh/setup-uv@v4
+        with:
+          python-version: "3.11"
+
+      - name: Install backend dependencies
+        run: uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+
+      - name: Lint with Ruff
+        run: .venv/bin/ruff check app tests
+
+      - name: Run Pytest Suite
+        run: .venv/bin/pytest -v
+
+  frontend-tests:
+    name: Frontend (TypeCheck + Vitest + Production Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Vitest unit tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build
+
+  docker-build:
+    name: Docker Compose & Multi-Stage Build Validation
+    runs-on: ubuntu-latest
+    needs: [backend-tests, frontend-tests]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose config -q
+
+      - name: Build backend & frontend images
+        run: docker compose build api frontend
