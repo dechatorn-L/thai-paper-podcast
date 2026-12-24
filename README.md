@@ -118,3 +118,15 @@ npm run typecheck
 npm test
 npm run build
 ```
+
+---
+
+## เอกสารประกอบโปรเจกต์ (Project Docs)
+
+- [AGENTS.md](./AGENTS.md) — คู่มือสถาปัตยกรรม, คำสั่งรัน/ทดสอบ และข้อห้ามสำคัญสำหรับ Agent/ผู้พัฒนา
+- [PRODUCT.md](./PRODUCT.md) — สเปกผลิตภัณฑ์, กลุ่มผู้ใช้, ขอบเขต MVP และหลักฐานผลการทดสอบ
+- [DESIGN.md](./DESIGN.md) — ระบบออกแบบ UI (`Warm Broadcast Studio`), ชุดสี, ฟอนต์ และเลย์เอาต์
+- [GLOSSARY.md](./GLOSSARY.md) — พจนานุกรมคำศัพท์ Thai NLP, Audio/TTS และ DevOps ประจำโปรเจกต์
+- [docs/roadmap.md](./docs/roadmap.md) — แผนพัฒนา 4 เฟส (Phase 1 MVP เสร็จแล้ว → Phase 2–4)
+- [docs/adr/0001-architecture-and-thai-pdf-decisions.md](./docs/adr/0001-architecture-and-thai-pdf-decisions.md) — บันทึกการตัดสินใจเชิงสถาปัตยกรรม (ADR 0001–0004)
+
