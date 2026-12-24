@@ -54,6 +54,7 @@ docker compose config -q
 
 ## Related Docs
 
+- [docs/project-context.md](./docs/project-context.md) — Owner background, DevOps 4/2 course goals, 6-point DevOps checklist, and NDA/clean-room guardrails.
 - [PRODUCT.md](./PRODUCT.md) — Product requirements, user workflows, constraints, and verification evidence.
 - [DESIGN.md](./DESIGN.md) — Visual design system, color/typography tokens, and UI component rules.
 - [GLOSSARY.md](./GLOSSARY.md) — Shared Thai NLP, audio, and DevOps terminology.
