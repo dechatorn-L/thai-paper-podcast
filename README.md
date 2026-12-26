@@ -1,6 +1,6 @@
 # PodThai Studio — Thai Study / Paper-to-Podcast Generator
 
-> แปลงสไลด์เรียน PDF (เดี่ยวหรือเปรียบเทียบหลายฉบับ), เปเปอร์วิจัย, PDF สแกนภาพ หรือโน้ตภาษาไทยปนอังกฤษ ให้เป็นพอดแคสต์เสียงภาษาไทยแบบ **เล่าคนเดียว (Solo)** หรือ **คุย 2 พิธีกร (2-Host Dialogue)** พร้อม **Local GPU TTS (`openbmb/VoxCPM2` ผ่าน VoiceStudio) + Microsoft Edge Neural TTS**, **พจนานุกรมคำอ่านเฉพาะทาง**, **Active Recall Quiz Mode**, **Private RSS 2.0 Feed**, **FFmpeg Loudness Mastering (-16 LUFS)** และชุด **Production DevOps (Redis/ARQ + MinIO/S3 + PostgreSQL + Prometheus/Grafana + Terraform + Load Tests + CI/CD)**
+> แปลงสไลด์เรียน PDF (เดี่ยวหรือเปรียบเทียบหลายฉบับ), เปเปอร์วิจัย, PDF สแกนภาพ หรือโน้ตภาษาไทยปนอังกฤษ ให้เป็นพอดแคสต์เสียงภาษาไทยแบบ **เล่าคนเดียว (Solo)** หรือ **คุย 2 พิธีกร (2-Host Dialogue)** พร้อม **Microsoft Edge Neural TTS**, **พจนานุกรมคำอ่านเฉพาะทาง**, **Active Recall Quiz Mode**, **Private RSS 2.0 Feed**, **FFmpeg Loudness Mastering (-16 LUFS)** และชุด **Production DevOps (Redis/ARQ + MinIO/S3 + PostgreSQL + Prometheus/Grafana + Terraform + Load Tests + CI/CD)**
 
 ---
 
@@ -18,9 +18,9 @@
    - รองรับ Solo & 2-Host, 3 สไตล์ (`Conversational`, `Academic`, `Exam Prep`), 3 ระดับความยาว (`Quick`, `Standard`, `Deep`)
    - รองรับ **Google Gemini API** และ **OpenAI-Compatible API** (BYOK แบบ Ephemeral — ไม่บันทึก API Key ลงฐานข้อมูล) พร้อม **Smart Local Extractive Fallback** อัตโนมัติ
    - **Active Recall Mode:** เพิ่มช่วงคำถามทบทวน 3 ข้อท้ายตอนพร้อม **เว้นช่วงเงียบ 3.5 วินาที** ในไฟล์เสียงเพื่อให้ผู้ฟังลองนึกคำตอบก่อนฟังเฉลย
-4. **Pluggable TTS Engines: Local GPU (`openbmb/VoxCPM2`) + Edge Neural + Offline Mock**
-   - **Microsoft Edge Neural TTS (`edge`):** เสียงไทย `th-TH-PremwadeeNeural` & `th-TH-NiwatNeural` ฟรีและเร็วไม่ต้องใช้ GPU (Default)
-   - **VoiceStudio Local GPU TTS (`voicestudio`):** เชื่อมต่อตรงกับ **VoiceStudio (`http://localhost:3900` / CLI `voicestudio`)** ที่ติดตั้งโมเดล **`openbmb/VoxCPM2` (`Apache-2.0`, 48 kHz CUDA)** จาก `C:\Projects\GO_ON\cutcut\tools\VoiceStudio` พร้อมดึงโปรไฟล์เสียงที่บันทึกไว้ (เช่น `Taokon TK`, `Demo Voice`) และสลับกลับ Edge-TTS อัตโนมัติหากปิดแอป VoiceStudio อยู่ (`podcast_tts_fallbacks_total`)
+4. **Pluggable TTS Engines: Edge Neural + Offline Mock**
+   - **Microsoft Edge Neural TTS (`edge`, ค่าเริ่มต้น):** พิธีกร A ใช้ `en-US-AvaMultilingualNeural` และพิธีกร B ใช้ `th-TH-NiwatNeural` ถ้าไม่เลือกเอง จะเปลี่ยนเป็น `th-TH-PremwadeeNeural` หรือ `en-US-AndrewMultilingualNeural` ก็ได้ ใช้ฟรี ไม่ต้องมี GPU หรือ API key แต่เครื่องที่รัน backend ต้องต่ออินเทอร์เน็ต ถ้าเสียงใดล่ม ระบบจะสลับไปเสียงสำรองเองและนับไว้ใน `podcast_tts_fallbacks_total`
+   - **Offline Mock (`mock`):** เสียงสัญญาณจำลองจาก FFmpeg ไม่ใช่เสียงพูด ใช้กับ CI และ load test
    - **FFmpeg Audio Mastering:** รวมเสียงพร้อมจังหวะเว้นวรรคตามธรรมชาติ + ช่วงเว้นคิด Active Recall + Studio Intro/Outro Chime + ปรับความดัง **EBU R128 `-16 LUFS`** และคำนวณ Timestamp รายประโยคด้วย `ffprobe`
 5. **Interactive Studio UI & Private Podcast RSS Feed**
    - เครื่องเล่นพอดแคสต์ + **Synced Transcript Highlighting** (แสดง Badge คำถาม/เฉลย Active Recall) + **แก้ไขสคริปต์และสั่งสังเคราะห์เสียงใหม่ (Re-synthesize)**
@@ -44,7 +44,7 @@ flowchart LR
     W --> P1["1. PyMuPDF + Vision/Tesseract OCR"]
     P1 --> P2["2. Thai Text Preprocessor + Custom Dictionary"]
     P2 --> P3["3. Script Generator + Active Recall Quiz"]
-    P3 --> P4["4. Pluggable TTS (Edge / VoiceStudio VoxCPM2 / Mock)"]
+    P3 --> P4["4. Pluggable TTS (Edge / Mock)"]
     P4 --> P5["5. FFmpeg -16 LUFS + 3.5s Recall Pauses"]
     P5 --> S["SQLite/PostgreSQL + Local/S3 (MinIO/R2) Storage"]
     API -->|GET /metrics| PM["Prometheus (:9090) -> Grafana (:3000)"]
@@ -54,7 +54,7 @@ flowchart LR
 
 ## การติดตั้งและรันใช้งาน (Quick Start)
 
-### วิธีที่ 1: รันแบบ Local Dev (รองรับทั้ง Edge-TTS และ VoiceStudio `VoxCPM2` บนเครื่อง)
+### วิธีที่ 1: รันแบบ Local Dev
 
 **ข้อกำหนดเบื้องต้น:** Python 3.11+, Node.js 20+, `uv`, และ `ffmpeg` บน `PATH`
 
@@ -73,9 +73,7 @@ cd ..
 .\scripts\dev.ps1
 ```
 
-**หากต้องการใช้โมเดล Local GPU `openbmb/VoxCPM2` (จาก `cutcut`):**
-1. เปิดแอป **VoiceStudio** (`C:\Projects\GO_ON\cutcut\tools\VoiceStudio\VoiceStudio.exe`) เพื่อให้ local backend ฟังอยู่ที่ `http://localhost:3900` (หรือเรียกผ่าน CLI `voicestudio` ที่อยู่ใน `PATH` อัตโนมัติ)
-2. ในหน้า Studio เลือก **โมเดลเสียงสังเคราะห์ = `VoiceStudio Local GPU · openbmb/VoxCPM2`** และเลือกโปรไฟล์เสียง (เช่น `Taokon TK`) หรือตั้งค่า `TTS_ENGINE=voicestudio` ใน `.env`
+**เสียง VoiceStudio (`openbmb/VoxCPM2`):** ไม่มีในเมนูของหน้า Studio แล้ว เพราะใช้ได้เฉพาะเครื่องที่มี GPU และเปิดแอป VoiceStudio อยู่ ซึ่งเครื่องที่ deploy ไม่มี ตัวเชื่อมต่อยังอยู่ในโค้ด ถ้าจะทดลองบนเครื่องที่มีแอปนี้ ให้เรียก API โดยใส่ `"tts_engine": "voicestudio"` ใน config ของงาน
 
 ### วิธีที่ 2: Docker Compose Production + Full Observability (`Prometheus + Grafana + MinIO + PostgreSQL`)
 
@@ -113,7 +111,6 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml up --bu
 | โหมดการทำงาน | Script Engine | TTS Engine | Storage & Compute | ต้นทุนโดยประมาณ / 1,000 นาทีเสียง |
 | :--- | :--- | :--- | :--- | :---: |
 | **Zero-Cost Local / Edge** | `local_extractive` (\$0) | `Edge-TTS` (\$0) | Local / Free-tier VPS | **\$0.00** |
-| **Local GPU High-Fidelity** | `local_extractive` หรือ Ollama | **VoiceStudio `VoxCPM2`** (RTX 3060) | ค่าไฟเครื่อง Local (~170W) | **~\$0.15 – \$0.40** |
 | **Cloud Production (Gemini + R2)** | `gemini-2.5-flash` (BYOK) | `Edge-TTS` | Cloud Run + Cloudflare R2 (1.5 GB) | **~\$0.45 – \$1.10** |
 
 ---
@@ -123,7 +120,7 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml up --bu
 | Method | Path | คำอธิบาย |
 | :--- | :--- | :--- |
 | `GET` | `/health` · `/ready` · `/metrics` | Liveness, Readiness (DB/FFmpeg/Queue) และ Prometheus Metrics |
-| `GET` | `/api/tts/engines` · `/api/voices` | ตรวจสอบสถานะ TTS Engines (Edge / VoiceStudio VoxCPM2 / Mock) และรายชื่อเสียง |
+| `GET` | `/api/tts/engines` · `/api/voices` | รายชื่อ TTS Engines ที่เลือกได้ (Edge / Mock) และรายชื่อเสียง |
 | `GET/POST/DELETE` | `/api/pronunciations` | จัดการพจนานุกรมคำอ่านเฉพาะทาง (Custom Pronunciation Dictionary) |
 | `POST` | `/api/preprocess/preview` | ทดสอบ Thai Cleaner, Dictionary, Protected Spans และ Smart Chunker |
 | `POST` | `/api/jobs/text` · `/api/jobs/pdf` | สร้างพอดแคสต์จากข้อความหรือไฟล์ PDF เดี่ยว (รองรับ OCR Fallback) |

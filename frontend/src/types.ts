@@ -178,7 +178,6 @@ export interface HealthInfo {
   queue_backend: string;
   tts_engine: string;
   storage_backend?: string;
-  voicestudio_available?: boolean;
 }
 
 export interface RssFeedInfo {

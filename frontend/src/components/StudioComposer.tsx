@@ -21,7 +21,6 @@ import type {
   PodcastStyle,
   SampleDocument,
   TTSEngine,
-  TTSEngineStatus,
   VoiceOption,
 } from "../types";
 import { formatBytes } from "../utils";
@@ -39,7 +38,6 @@ interface StudioComposerProps {
   onQuickDemoRun: () => void;
   config: GenerationConfig;
   onConfigChange: (updater: (prev: GenerationConfig) => GenerationConfig) => void;
-  ttsEngines: TTSEngineStatus[];
   activeVoices: Pick<VoiceOption, "id" | "label">[];
   onSelectTtsEngine: (engineId: TTSEngine) => void;
   submitting: boolean;
@@ -61,7 +59,6 @@ export function StudioComposer({
   onQuickDemoRun,
   config,
   onConfigChange,
-  ttsEngines,
   activeVoices,
   onSelectTtsEngine,
   submitting,
@@ -75,7 +72,6 @@ export function StudioComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const selectedEngine = config.tts_engine ?? "edge";
-  const voiceStudioReady = ttsEngines.find((e) => e.id === "voicestudio")?.available;
 
   const modeOptions: [PodcastMode, string][] = [
     ["duo", tr("2 พิธีกร", "2 Hosts")],
@@ -341,9 +337,6 @@ export function StudioComposer({
                 className="h-[42px] w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3 text-sm text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:bg-[var(--bg-surface)]"
               >
                 <option value="edge">{tr("Edge Neural (แนะนำ · ฟรี)", "Edge Neural (Free · Default)")}</option>
-                <option value="voicestudio">
-                  VoxCPM2 Local GPU {voiceStudioReady ? tr("· พร้อม", "· Ready") : tr("· ออฟไลน์", "· Offline")}
-                </option>
                 <option value="mock">{tr("Mock (ทดสอบออฟไลน์)", "Mock (Offline test)")}</option>
               </select>
             </div>

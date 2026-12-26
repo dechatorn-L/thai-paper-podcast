@@ -33,7 +33,7 @@ class Settings(BaseSettings):
     # TTS settings (Edge Neural, Local VoiceStudio / VoxCPM2 GPU, or Offline Mock)
     tts_engine: Literal["edge", "voicestudio", "mock"] = "edge"
     tts_concurrency: int = 3
-    default_host_a_voice: str = "th-TH-PremwadeeNeural"
+    default_host_a_voice: str = "en-US-AvaMultilingualNeural"
     default_host_b_voice: str = "th-TH-NiwatNeural"
     max_chunk_chars: int = Field(default=180, ge=60, le=400)
 

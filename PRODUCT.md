@@ -36,18 +36,18 @@ Convert PDF documents and study notes into natural-sounding Thai **Solo Explaine
   - **Active Recall Quiz Mode:** appends 3 review questions with 3.5-second FFmpeg thinking pauses before spoken answers.
   - Automatic graceful fallback to Smart Local Extractive summarization if a Cloud LLM key is omitted or the API fails.
 - **Pluggable TTS, Mastering, Synced Playback & Private RSS Feed:**
-  - Pluggable TTS engines: **Microsoft Edge Neural TTS** (`th-TH-PremwadeeNeural`, `th-TH-NiwatNeural`), **Local GPU VoiceStudio (`openbmb/VoxCPM2` 48kHz Apache-2.0)** via REST API / CLI with automatic Edge fallback, and offline **Mock** engine for CI.
+  - Pluggable TTS engines: **Microsoft Edge Neural TTS** (default hosts `en-US-AvaMultilingualNeural` and `th-TH-NiwatNeural`; `th-TH-PremwadeeNeural` and `en-US-AndrewMultilingualNeural` selectable) and an offline **Mock** engine for CI. The VoiceStudio (`openbmb/VoxCPM2`) adapter is still in the code but is not offered to users, because it needs a GPU PC running that app.
   - FFmpeg mastering (`-16 LUFS`, 192kbps stereo MP3), Studio Intro/Outro chime, per-turn timestamps via `ffprobe`, inline Script Editing & Re-synthesis, and **Private RSS 2.0 + iTunes Feed** (`/api/rss.xml`, `/api/rss/{token}.xml`).
 - **Cloud Storage, Observability & IaC:**
   - Pluggable Local / S3-compatible storage (MinIO / Cloudflare R2 / GCS SigV4), PostgreSQL DDL, Prometheus + Grafana auto-provisioned dashboard (`docker-compose.observability.yml`), Terraform Cloud Run IaC, Fly.io, Caddy HTTPS, and k6/Locust/Python load tests.
 
-## Evidence on Hand (Verified 2026-12-24)
+## Evidence on Hand
 
-- **Backend Static & Automated Suite:** `ruff check app tests` (0 errors); `pytest -v` (**40/40 passed** covering Phase 1–4: Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
-- **Frontend Verification:** `tsc --noEmit` (0 errors), `vitest run` (**6/6 passed**), `vite build` (clean production bundle).
-- **Docker Config Check:** `docker compose config -q` (exit code 0) and `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` (exit code 0).
-- **Concurrent Load Benchmark:** `loadtest/run_local_benchmark.py` — **146.5 RPS** (`P95 = 155.71 ms`) on `/api/preprocess/preview`; 8 concurrent Duo/Solo + Active Recall jobs produced **278.72s** audio in **18.96s** (**avg RTF = 0.233x**, **14.7 audio-min/wall-min**).
-- **Live Edge-TTS E2E Test:** Uploaded `samples/demo-thai-ai-paper.pdf` -> **111.16s (2.67 MB)** 2-Host Thai MP3 at **RTF = 0.623x**, 13 SSE events.
+- **Backend Static & Automated Suite (2026-12-26):** `ruff check app tests` (0 errors); `pytest -v` (**82/82 passed** covering Phase 1–4: Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
+- **Frontend Verification (2026-12-26):** `tsc --noEmit` (0 errors), `vitest run` (**10/10 passed**), `vite build` (clean production bundle).
+- **Docker Config Check (2026-12-26):** `docker compose config -q` (exit code 0) and `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` (exit code 0).
+- **Concurrent Load Benchmark (2026-12-24):** `loadtest/run_local_benchmark.py` — **146.5 RPS** (`P95 = 155.71 ms`) on `/api/preprocess/preview`; 8 concurrent Duo/Solo + Active Recall jobs produced **278.72s** audio in **18.96s** (**avg RTF = 0.233x**, **14.7 audio-min/wall-min**).
+- **Live Edge-TTS E2E Test (2026-12-24):** Uploaded `samples/demo-thai-ai-paper.pdf` -> **111.16s (2.67 MB)** 2-Host Thai MP3 at **RTF = 0.623x**, 13 SSE events.
 
 ## Product Principles
 

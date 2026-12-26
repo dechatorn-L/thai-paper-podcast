@@ -47,7 +47,7 @@ const DEFAULT_CONFIG: GenerationConfig = {
   length: "standard",
   host_a_name: "พี่มิน",
   host_b_name: "น้องต้น",
-  host_a_voice: "th-TH-PremwadeeNeural",
+  host_a_voice: "en-US-AvaMultilingualNeural",
   host_b_voice: "th-TH-NiwatNeural",
   tts_engine: "edge",
   speaking_rate: 1.0,
@@ -60,7 +60,7 @@ const DEFAULT_CONFIG: GenerationConfig = {
 };
 
 const FALLBACK_VOICES = [
-  { id: "th-TH-PremwadeeNeural", label: "เปรมวดี (หญิง)" },
+  { id: "en-US-AvaMultilingualNeural", label: "เอวา (หญิง)" },
   { id: "th-TH-NiwatNeural", label: "นิวัฒน์ (ชาย)" },
 ];
 
@@ -464,11 +464,7 @@ function StudioAppShell() {
             />
             <span className="truncate">
               {health
-                ? `${tr("พร้อม", "Ready")} · ${
-                    health.voicestudio_available
-                      ? "VoxCPM2"
-                      : (health.tts_engine ?? "edge").toUpperCase()
-                  }`
+                ? `${tr("พร้อม", "Ready")} · ${(health.tts_engine ?? "edge").toUpperCase()}`
                 : tr("เชื่อมต่อ...", "Connecting...")}
             </span>
           </div>
@@ -577,7 +573,6 @@ function StudioAppShell() {
               onQuickDemoRun={handleQuickDemoRun}
               config={config}
               onConfigChange={setConfig}
-              ttsEngines={ttsEngines}
               activeVoices={activeVoices}
               onSelectTtsEngine={handleSelectTtsEngine}
               submitting={submitting}

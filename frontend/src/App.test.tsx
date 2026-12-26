@@ -40,7 +40,6 @@ describe("App Studio UI", () => {
             queue_backend: "local",
             tts_engine: "edge",
             storage_backend: "local",
-            voicestudio_available: true,
           }),
           { status: 200 },
         );
@@ -49,20 +48,12 @@ describe("App Studio UI", () => {
         return new Response(
           JSON.stringify([
             {
-              id: "th-TH-PremwadeeNeural",
-              label: "เปรมวดี (หญิง)",
+              id: "en-US-AvaMultilingualNeural",
+              label: "เอวา (หญิง)",
               gender: "female",
               locale: "th-TH",
               description: "Host A",
               engine: "edge",
-            },
-            {
-              id: "Taokon TK",
-              label: "Taokon TK (VoiceStudio · VoxCPM2)",
-              gender: "neutral",
-              locale: "th-TH",
-              description: "Local GPU",
-              engine: "voicestudio",
             },
           ]),
           { status: 200 },
@@ -75,9 +66,17 @@ describe("App Studio UI", () => {
               id: "edge",
               label: "Microsoft Edge Neural TTS",
               available: true,
-              model: "th-TH-PremwadeeNeural",
+              model: "en-US-AvaMultilingualNeural",
               description: "Cloud free",
               voices: [
+                {
+                  id: "en-US-AvaMultilingualNeural",
+                  label: "เอวา (หญิง)",
+                  gender: "female",
+                  locale: "th-TH",
+                  description: "Host A",
+                  engine: "edge",
+                },
                 {
                   id: "th-TH-PremwadeeNeural",
                   label: "เปรมวดี (หญิง)",
@@ -85,23 +84,6 @@ describe("App Studio UI", () => {
                   locale: "th-TH",
                   description: "Host A",
                   engine: "edge",
-                },
-              ],
-            },
-            {
-              id: "voicestudio",
-              label: "VoiceStudio Local GPU TTS",
-              available: true,
-              model: "voxcpm2",
-              description: "Local GPU",
-              voices: [
-                {
-                  id: "Taokon TK",
-                  label: "Taokon TK (VoiceStudio · VoxCPM2)",
-                  gender: "neutral",
-                  locale: "th-TH",
-                  description: "Local Thai GPU",
-                  engine: "voicestudio",
                 },
               ],
             },
@@ -176,12 +158,13 @@ describe("App Studio UI", () => {
     });
   });
 
-  it("exposes VoiceStudio VoxCPM2 TTS selector and Active Recall toggle", async () => {
+  it("offers only TTS engines every deployment has, and the Active Recall toggle", async () => {
     render(<App />);
     const engineSelect = screen.getByLabelText("TTS Engine") as HTMLSelectElement;
-    expect(engineSelect).toBeInTheDocument();
-    fireEvent.change(engineSelect, { target: { value: "voicestudio" } });
-    expect(engineSelect.value).toBe("voicestudio");
+    expect(Array.from(engineSelect.options, (o) => o.value)).toEqual(["edge", "mock"]);
+
+    fireEvent.click(screen.getByText("ตั้งค่าเพิ่มเติม"));
+    expect(await screen.findByLabelText(/เสียง พี่มิน/)).toHaveValue("en-US-AvaMultilingualNeural");
 
     const recallLabel = screen.getByText(/Active Recall Mode/i);
     expect(recallLabel).toBeInTheDocument();

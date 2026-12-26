@@ -23,7 +23,7 @@ from app.models import GenerationConfig, JobStatus, LLMProvider, ScriptTurn
 from app.services import tts_engine
 from app.services.pdf_extractor import extract_text_from_pdf_async
 from app.services.pipeline import run_resynthesize_pipeline
-from app.services.samples import SAMPLE_DOCUMENTS
+from app.services.samples import SAMPLE_DOCUMENTS, VOICE_OPTIONS
 from app.services.thai_text_engine import apply_custom_pronunciations, chunk_text_smart
 from app.services.tts_engine import resolve_voicestudio_voice, synthesize_chunk
 from app.storage import S3ObjectStorage, build_presigned_get_url
@@ -197,7 +197,16 @@ async def test_hosts_keep_distinct_edge_voices_for_voicestudio_profiles(
 
     job = await store.get_job("j")
     assert job is not None and job.status == JobStatus.COMPLETED, job
-    assert voices_used == ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"]
+    assert voices_used == ["en-US-AvaMultilingualNeural", "th-TH-NiwatNeural"]
+
+
+def test_default_host_voices_agree_everywhere(tmp_path) -> None:
+    # The Studio picks the first two catalog voices when the engine changes
+    settings, config = Settings(data_dir=tmp_path), GenerationConfig()
+    defaults = ["en-US-AvaMultilingualNeural", "th-TH-NiwatNeural"]
+    assert [settings.default_host_a_voice, settings.default_host_b_voice] == defaults
+    assert [config.host_a_voice, config.host_b_voice] == defaults
+    assert [v.id for v in VOICE_OPTIONS[:2]] == defaults
 
 
 # --- Phase 2: Scanned PDF OCR Fallback ---
@@ -376,11 +385,11 @@ def test_multi_pdf_active_recall_and_private_rss_end_to_end(tmp_path) -> None:
         rss_feed_token="silpakorn-secret-2026",
     )
     with TestClient(create_app(settings=settings)) as client:
-        # 1. Check TTS engines catalog includes VoiceStudio VoxCPM2
-        eng = client.get("/api/tts/engines")
-        assert eng.status_code == 200
-        engine_ids = [e["id"] for e in eng.json()]
-        assert {"edge", "voicestudio", "mock"}.issubset(set(engine_ids))
+        # 1. Catalogs offer only voices every deployment has (VoiceStudio needs a local GPU app)
+        engines = client.get("/api/tts/engines").json()
+        assert [e["id"] for e in engines] == ["edge", "mock"]
+        offered = client.get("/api/voices").json() + [v for e in engines for v in e["voices"]]
+        assert {v["engine"] for v in offered} == {"edge"}
 
         # 2. Submit Multi-PDF + Active Recall Mode job
         resp = client.post(
@@ -516,42 +525,6 @@ def test_wav_silence_and_duration_helpers(tmp_path) -> None:
     measured_dur = read_wav_duration_seconds(silence_wav)
     assert abs(written_dur - 0.42) < 0.001
     assert measured_dur == pytest.approx(written_dur, abs=1e-6)
-
-
-@pytest.mark.asyncio
-async def test_voicestudio_discovery_uses_ttl_cache(
-    tmp_path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from app.services import tts_engine
-
-    tts_engine._VS_PROBE_CACHE.clear()
-    calls = 0
-
-    class _CountingClient:
-        def __init__(self, *args, **kwargs) -> None:
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args) -> None:
-            pass
-
-        async def get(self, url: str):
-            nonlocal calls
-            calls += 1
-            if url.endswith("/health"):
-                return httpx.Response(200, json={"status": "ok"}, request=httpx.Request("GET", url))
-            return httpx.Response(200, json={"voices": []}, request=httpx.Request("GET", url))
-
-    monkeypatch.setattr(httpx, "AsyncClient", _CountingClient)
-    settings = Settings(data_dir=tmp_path, voicestudio_url="http://127.0.0.1:3999")
-
-    avail1, _ = await tts_engine.discover_voicestudio_status(settings)
-    avail2, _ = await tts_engine.discover_voicestudio_status(settings)
-    assert avail1 is True and avail2 is True
-    assert calls == 2  # /health + /v1/audio/voices only once, second call served from cache
-    tts_engine._VS_PROBE_CACHE.clear()
 
 
 def test_pronunciation_upsert_updates_existing_term(tmp_path) -> None:

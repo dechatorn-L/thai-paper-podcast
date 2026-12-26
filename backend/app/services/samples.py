@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from app.models import SampleDocument, VoiceOption
 
+# The Studio uses the first two as the default voices of host A and host B
 VOICE_OPTIONS: list[VoiceOption] = [
     VoiceOption(
-        id="th-TH-PremwadeeNeural",
-        label="เปรมวดี (หญิง · ไทยธรรมชาติ)",
+        id="en-US-AvaMultilingualNeural",
+        label="เอวา (หญิง · Multilingual ไทย-อังกฤษ)",
         gender="female",
-        locale="th-TH",
-        description="โทนเสียงชัดเจน สุภาพ เหมาะเป็น Host หลักเล่าสรุปเปเปอร์และเนื้อหาวิชาการ",
+        locale="multilingual",
+        description="เสียงหญิง Multilingual อ่านไทยปนศัพท์อังกฤษแม่นยำ (ค่าเริ่มต้นของพิธีกร A)",
     ),
     VoiceOption(
         id="th-TH-NiwatNeural",
@@ -18,11 +19,11 @@ VOICE_OPTIONS: list[VoiceOption] = [
         description="โทนเสียงทุ้ม ฟังสบาย เหมาะเป็น Co-host ถาม-ตอบ หรือผู้บรรยายเดี่ยว",
     ),
     VoiceOption(
-        id="en-US-AvaMultilingualNeural",
-        label="เอวา (หญิง · Multilingual ไทย-อังกฤษ)",
+        id="th-TH-PremwadeeNeural",
+        label="เปรมวดี (หญิง · ไทยธรรมชาติ)",
         gender="female",
-        locale="multilingual",
-        description="เสียงหญิง Multilingual อ่านไทยปนศัพท์อังกฤษแม่นยำ (ใช้เป็นเสียงสำรองอัตโนมัติหาก Premwadee ล่ม)",
+        locale="th-TH",
+        description="โทนเสียงชัดเจน สุภาพ เหมาะเป็น Host หลักเล่าสรุปเปเปอร์และเนื้อหาวิชาการ",
     ),
     VoiceOption(
         id="en-US-AndrewMultilingualNeural",

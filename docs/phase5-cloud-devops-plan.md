@@ -47,7 +47,7 @@
 5. อัปเดต `main.py` lifespan และ `worker.py` startup/shutdown ให้เรียก `create_job_store(settings)` และปิด pool อย่างเรียบร้อยตอน shutdown
 
 เกณฑ์ตรวจสอบ:
-- `pytest` เดิมทั้ง 40 เคสต้องผ่านด้วย SQLite โดยไม่ต้องแก้ test เดิม
+- `pytest` เดิมทุกเคส (82 เคส ณ 2026-12-26) ต้องผ่านด้วย SQLite โดยไม่ต้องแก้ test เดิม
 - เพิ่ม integration test สำหรับ `PostgresJobStore` (รันกับ Postgres container ใน Docker หรือ GitHub Actions service container)
 - ทดสอบ `GET /ready` ในโหมด observability stack ต้องเช็กการเชื่อมต่อ PostgreSQL จริง
 
@@ -78,7 +78,7 @@ flowchart LR
     Q1 --> W1["text-worker (PDF/OCR + Thai NLP + LLM)"]
     W1 -->|save script_turns in DB| DB["PostgreSQL / SQLite"]
     W1 -->|enqueue audio job| Q2["Redis Queue: podthai:audio"]
-    Q2 --> W2["audio-worker (Edge / VoxCPM2 + FFmpeg)"]
+    Q2 --> W2["audio-worker (Edge-TTS + FFmpeg)"]
     W2 -->|upload .mp3| S3["MinIO / R2 / GCS"]
     W2 -->|update status + pubsub| DB
 ```
@@ -167,7 +167,7 @@ flowchart LR
 
 หากโปรเจกต์ถัดไปคือ **VoiceEval CI** (ระบบ Automated Testing & Red-Teaming สำหรับโมเดลเสียงและ TTS ภาษาไทย) สามารถนำ `thai-paper-podcast` มาเป็นระบบทดสอบจริงได้ทันที:
 1. ใช้ endpoint `POST /api/preprocess/preview` เป็นเป้าหมายทดสอบ Thai Speech Fuzzing Suite (บ้านเลขที่, คำย่อ, หน่วยเงิน, สูตร, ไทยปนอังกฤษ)
-2. เทียบผลสังเคราะห์เสียงระหว่าง `Edge-TTS` กับ `VoiceStudio (VoxCPM2)` บนสคริปต์ชุดเดียวกัน วัดค่า `RTF`, `CER/WER` (ผ่าน Whisper), `SIM` และตรวจเสียงแตก/เงียบ
+2. เทียบผลสังเคราะห์เสียงระหว่าง `Edge-TTS` กับ `VoiceStudio (VoxCPM2)` บนสคริปต์ชุดเดียวกัน (ทำบนเครื่องที่มี VoiceStudio โดยเรียกผ่าน API เพราะไม่ได้อยู่ในเมนู Studio แล้ว) วัดค่า `RTF`, `CER/WER` (ผ่าน Whisper), `SIM` และตรวจเสียงแตก/เงียบ
 3. ผูกผลจาก VoiceEval CI เป็น GitHub Actions PR comment เพื่อให้เห็นทั้งระบบแอปพลิเคชันจริง (PodThai Studio) และระบบทดสอบ AI CI/CD (VoiceEval CI) ทำงานร่วมกัน
 
 ## 5. ข้อกำหนดและคำสั่งตรวจสอบก่อนปิดงานทุกรอบ

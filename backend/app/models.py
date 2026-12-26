@@ -103,7 +103,7 @@ class GenerationConfig(BaseModel):
     length: PodcastLength = PodcastLength.STANDARD
     host_a_name: str = Field(default="พี่มิน", max_length=40)
     host_b_name: str = Field(default="น้องต้น", max_length=40)
-    host_a_voice: str = Field(default="th-TH-PremwadeeNeural", max_length=80)
+    host_a_voice: str = Field(default="en-US-AvaMultilingualNeural", max_length=80)
     host_b_voice: str = Field(default="th-TH-NiwatNeural", max_length=80)
     tts_engine: TTSEngine | None = None
     speaking_rate: float = Field(default=1.0, ge=0.75, le=1.35)

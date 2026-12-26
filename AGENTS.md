@@ -6,11 +6,11 @@ timestamps, Thai TTS text normalization, and production DevOps observability.
 
 ## Architecture & Source Map
 
-- `backend/app/main.py` — FastAPI REST API, Multi-PDF upload, Custom Pronunciation CRUD, TTS Engine discovery, Private RSS 2.0 feed, SSE event stream (`/api/jobs/{id}/events`), static/S3 audio downloads, `/health`, `/ready`, `/metrics`.
+- `backend/app/main.py` — FastAPI REST API, Multi-PDF upload, Custom Pronunciation CRUD, TTS engine and voice catalogs, Private RSS 2.0 feed, SSE event stream (`/api/jobs/{id}/events`), static/S3 audio downloads, `/health`, `/ready`, `/metrics`.
 - `backend/app/services/pdf_extractor.py` & `ocr_service.py` — PyMuPDF text extraction, repeated header/footer stripping, Multi-PDF comparative extraction, and Scanned PDF OCR fallback (BYOK Gemini/OpenAI Vision + Tesseract CLI).
 - `backend/app/services/thai_text_engine.py` — Clean-room open-source Thai PDF artifact repair, Custom Pronunciation Dictionary application, Protected-Span detector (stack-based balanced brackets, formulas, numbers, URLs, tech terms), Thai speech normalization, and boundary-safe smart chunker.
 - `backend/app/services/script_generator.py` — Solo, 2-Host, Multi-Paper Comparative, and Active Recall Quiz script generator supporting Gemini REST, OpenAI-compatible REST (BYOK), and Smart Local Extractive fallback.
-- `backend/app/services/tts_engine.py` — Pluggable TTS synthesis (`edge` Microsoft Neural Thai voices; `voicestudio` local GPU `openbmb/VoxCPM2` REST API + CLI adapter with automatic fallback; `mock` FFmpeg sine generator for offline CI).
+- `backend/app/services/tts_engine.py` — Pluggable TTS synthesis (`edge` Microsoft Neural Thai voices; `mock` FFmpeg sine generator for offline CI; `voicestudio` local GPU `openbmb/VoxCPM2` REST API + CLI adapter with automatic fallback, API-only: deliberately absent from the UI and the `/api/voices` and `/api/tts/engines` catalogs because deployed servers do not have it).
 - `backend/app/services/audio_stitcher.py` & `rss_generator.py` — FFmpeg audio pipeline (uniform 24kHz WAV normalization, speaker-switch & 3.5s Active Recall thinking pauses, studio intro/outro chimes, EBU R128 `-16 LUFS` mastering to 192kbps MP3, exact turn timestamps via `ffprobe`) + RSS 2.0/iTunes XML feed generator.
 - `backend/app/storage.py` — Pluggable `LocalDiskStorage` and zero-dependency `S3ObjectStorage` (MinIO / Cloudflare R2 / GCS with AWS SigV4 PUT & presigned URLs).
 - `backend/app/services/pipeline.py` — End-to-end async job runner and edited-script resynthesis runner with Prometheus instrumentation.

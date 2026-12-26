@@ -30,7 +30,7 @@ variable "queue_backend" {
 variable "tts_engine" {
   type        = string
   default     = "edge"
-  description = "Default TTS engine in cloud runtime (edge or voicestudio via remote GPU worker)"
+  description = "Default TTS engine in cloud runtime (edge, or mock for tests)"
 }
 
 variable "cors_origins" {

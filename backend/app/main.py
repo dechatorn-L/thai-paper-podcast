@@ -50,7 +50,7 @@ from app.services.audio_stitcher import check_ffmpeg_available
 from app.services.rss_generator import build_podcast_rss_xml
 from app.services.samples import SAMPLE_DOCUMENTS, VOICE_OPTIONS
 from app.services.thai_text_engine import chunk_text_smart
-from app.services.tts_engine import discover_voicestudio_status, list_tts_engines
+from app.services.tts_engine import list_tts_engines
 from app.storage import create_storage
 
 logging.basicConfig(
@@ -87,7 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description=(
             "Convert Thai/English PDF papers (single or multi-PDF, with Vision/Tesseract OCR fallback) "
             "into studio-quality Thai Solo or 2-Host podcasts with protected-span Thai TTS normalization, "
-            "custom pronunciation dictionary, Edge-TTS + Local VoiceStudio (openbmb/VoxCPM2), "
+            "custom pronunciation dictionary, Edge-TTS Thai voices, "
             "Active Recall Quiz pauses, FFmpeg -16 LUFS mastering, RSS 2.0 feed, SSE streaming, and Redis/ARQ."
         ),
         version=__version__,
@@ -150,7 +150,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/health", tags=["Observability"])
     async def health() -> dict[str, object]:
-        vs_available, _ = await discover_voicestudio_status(cfg)
         return {
             "status": "ok",
             "version": __version__,
@@ -158,7 +157,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "queue_backend": cfg.queue_backend,
             "tts_engine": cfg.tts_engine,
             "storage_backend": cfg.storage_backend,
-            "voicestudio_available": vs_available,
         }
 
     @app.get("/ready", tags=["Observability"])
@@ -179,12 +177,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/voices", response_model=list[VoiceOption], tags=["Catalog"])
     async def list_voices() -> list[VoiceOption]:
-        _, vs_voices = await discover_voicestudio_status(cfg)
-        return [*VOICE_OPTIONS, *vs_voices]
+        return VOICE_OPTIONS
 
     @app.get("/api/tts/engines", response_model=list[TTSEngineStatus], tags=["Catalog"])
     async def get_tts_engines() -> list[TTSEngineStatus]:
-        return await list_tts_engines(cfg)
+        return list_tts_engines()
 
     @app.get("/api/samples", response_model=list[SampleDocument], tags=["Catalog"])
     async def list_samples() -> list[SampleDocument]:

@@ -36,7 +36,7 @@
 | 1 | **Containerization:** Multi-stage `Dockerfile` + `docker-compose.yml` รันทั้งระบบด้วยคำสั่งเดียว | ✅ ทำครบแล้ว | รัน `docker compose up --build` เมื่อเปิด Docker Desktop |
 | 2 | **CI/CD สำหรับ AI:** GitHub Actions รัน Lint + Unit/Regression Tests + Audio/RTF Gate + CD GHCR | ✅ ทำครบแล้ว | Push tag `v*` เพื่อ trigger CD workflow |
 | 3 | **AI Observability & Metrics:** เก็บ P95 Latency ราย stage, **RTF**, OCR, Fallback Rate + Prometheus/Grafana | ✅ ทำครบแล้ว | เปิด Grafana `:3000` ผ่าน `docker-compose.observability.yml` |
-| 4 | **Async Architecture & Reliability:** `FastAPI` + `Redis/ARQ` + SSE + `/health` `/ready` + LLM/TTS Fallbacks | ✅ ทำครบแล้ว | รองรับทั้ง Edge-TTS และ Local GPU VoiceStudio (`VoxCPM2`) |
+| 4 | **Async Architecture & Reliability:** `FastAPI` + `Redis/ARQ` + SSE + `/health` `/ready` + LLM/TTS Fallbacks | ✅ ทำครบแล้ว | ใช้ Edge-TTS และสลับเสียงสำรองอัตโนมัติเมื่อเสียงหลักล่ม |
 | 5 | **Cloud Deployment & IaC:** S3/MinIO/R2 SigV4 Storage + PostgreSQL DDL + Terraform Cloud Run + Fly.io + Caddy | ✅ ทำครบแล้ว (IaC พร้อม) | รัน `terraform apply` หรือ `fly deploy` ด้วยบัญชีผู้ใช้ |
 | 6 | **Load Testing & Cost Report:** สคริปต์ `k6` + `Locust` + Python Benchmark พร้อมผลวัดจริงและต้นทุนใน `README.md` | ✅ ทำครบแล้ว | วัดจริงได้ 146.5 RPS (P95 155.71 ms), avg RTF 0.233x |
 

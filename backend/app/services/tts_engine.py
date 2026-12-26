@@ -15,7 +15,7 @@ import httpx
 
 from app.config import Settings
 from app.metrics import TTS_CHUNKS_SYNTHESIZED, TTS_FALLBACKS
-from app.models import TTSEngineStatus, VoiceOption
+from app.models import TTSEngineStatus
 from app.services.samples import VOICE_OPTIONS
 
 logger = logging.getLogger(__name__)
@@ -39,10 +39,6 @@ _EDGE_VOICE_FALLBACKS: dict[str, list[str]] = {
 }
 _UNHEALTHY_EDGE_VOICES: dict[str, float] = {}
 _UNHEALTHY_TTL_SEC = 300.0
-
-# Short TTL cache to avoid repeated localhost:3900 probes on page boot and /health checks
-_VS_PROBE_CACHE: dict[tuple[str, str, str, str], tuple[float, bool, list[VoiceOption]]] = {}
-_VS_PROBE_TTL_SEC = 5.0
 
 
 @dataclass
@@ -222,7 +218,7 @@ async def _synthesize_mock(
     if not ffmpeg:
         raise RuntimeError("ffmpeg binary is required for mock TTS synthesis")
 
-    freq = 392 if ("Premwadee" in voice or "Taokon" in voice) else 293
+    freq = 392 if any(name in voice for name in ("Ava", "Premwadee", "Taokon")) else 293
     duration = max(0.35, min(2.2, (len(text) / 55.0) / max(0.5, speaking_rate)))
     proc = await asyncio.create_subprocess_exec(
         ffmpeg, "-y", "-f", "lavfi",
@@ -237,100 +233,16 @@ async def _synthesize_mock(
         raise RuntimeError(f"FFmpeg mock TTS failed: {stderr.decode(errors='ignore')[-400:]}")
 
 
-async def discover_voicestudio_status(
-    settings: Settings, *, bypass_cache: bool = False
-) -> tuple[bool, list[VoiceOption]]:
-    """Non-blocking cached probe of local VoiceStudio REST backend & installed voices."""
-    base_url = settings.voicestudio_url.rstrip("/")
-    cache_key = (
-        base_url,
-        settings.voicestudio_engine,
-        settings.voicestudio_host_a_voice,
-        settings.voicestudio_host_b_voice,
-    )
-    now = time.monotonic()
-    if not bypass_cache and (cached := _VS_PROBE_CACHE.get(cache_key)):
-        expires_at, avail, voices = cached
-        if now < expires_at:
-            return avail, list(voices)
-
-    discovered_voices: list[VoiceOption] = []
-    server_up = False
-    try:
-        async with httpx.AsyncClient(timeout=0.8) as client:
-            if (await client.get(f"{base_url}/health")).status_code == 200:
-                server_up = True
-                v_resp = await client.get(f"{base_url}/v1/audio/voices")
-                if v_resp.status_code == 200:
-                    payload = v_resp.json()
-                    raw_list = payload.get("voices", payload) if isinstance(payload, dict) else payload
-                    if isinstance(raw_list, list):
-                        dicts = [item for item in raw_list if isinstance(item, dict)]
-                        profiles = [item for item in dicts if item.get("type", "profile") == "profile"]
-                        for item in (profiles or dicts)[:20]:
-                            vid = str(item.get("id") or item.get("voice_id") or item.get("name") or "").strip()
-                            vname = str(item.get("name") or vid).strip()
-                            if vid:
-                                discovered_voices.append(
-                                    VoiceOption(
-                                        id=vname or vid,
-                                        label=f"{vname} (VoiceStudio · {settings.voicestudio_engine})",
-                                        gender="neutral",
-                                        locale=str(item.get("language") or "th").strip(),
-                                        description=f"Local GPU voice profile (ID: {vid}) via openbmb/VoxCPM2",
-                                        engine="voicestudio",
-                                    )
-                                )
-    except Exception:
-        server_up = False
-
-    if not discovered_voices:
-        discovered_voices = [
-            VoiceOption(
-                id=settings.voicestudio_host_a_voice,
-                label=f"{settings.voicestudio_host_a_voice} (VoiceStudio · VoxCPM2)",
-                gender="neutral",
-                locale="th-TH",
-                description="Saved local Thai voice profile in VoiceStudio (48kHz Apache-2.0 VoxCPM2)",
-                engine="voicestudio",
-            ),
-            VoiceOption(
-                id=settings.voicestudio_host_b_voice,
-                label=f"{settings.voicestudio_host_b_voice} (VoiceStudio · VoxCPM2)",
-                gender="neutral",
-                locale="en-TH",
-                description="Secondary local VoiceStudio profile for 2-Host co-hosting",
-                engine="voicestudio",
-            ),
-        ]
-
-    available = server_up or shutil.which("voicestudio") is not None
-    _VS_PROBE_CACHE[cache_key] = (now + _VS_PROBE_TTL_SEC, available, list(discovered_voices))
-    return available, discovered_voices
-
-
-async def list_tts_engines(settings: Settings) -> list[TTSEngineStatus]:
-    vs_ready, vs_voices = await discover_voicestudio_status(settings)
+def list_tts_engines() -> list[TTSEngineStatus]:
+    """Engines offered to users. VoiceStudio is left out: it only exists on a PC running its GPU app."""
     return [
         TTSEngineStatus(
             id="edge",
             label="Microsoft Edge Neural TTS (Cloud · Free)",
             available=True,
-            model="th-TH-PremwadeeNeural / th-TH-NiwatNeural",
+            model="en-US-AvaMultilingualNeural / th-TH-NiwatNeural",
             description="เสียง Neural ภาษาไทยคุณภาพดี รันได้ทันทีโดยไม่ต้องใช้ GPU (Default)",
             voices=VOICE_OPTIONS,
-        ),
-        TTSEngineStatus(
-            id="voicestudio",
-            label="VoiceStudio Local GPU TTS (openbmb/VoxCPM2)",
-            available=vs_ready,
-            model=f"{settings.voicestudio_engine} (Apache-2.0 · 48kHz CUDA)",
-            description=(
-                "โมเดล TTS โอเพนซอร์สบน GPU เครื่องคุณเองจาก VoiceStudio (cutcut) "
-                "รองรับโคลนเสียงไทย-อังกฤษ 48kHz ออฟไลน์ 100% (สลับกลับ Edge อัตโนมัติหากปิดแอปอยู่)"
-            ),
-            endpoint=settings.voicestudio_url,
-            voices=vs_voices,
         ),
         TTSEngineStatus(
             id="mock",
@@ -352,7 +264,7 @@ async def synthesize_chunk(
     engine: str = "edge",
     settings: Settings | None = None,
     semaphore: asyncio.Semaphore | None = None,
-    host_edge_voice: str = "th-TH-PremwadeeNeural",
+    host_edge_voice: str = "en-US-AvaMultilingualNeural",
 ) -> SynthesisOutcome:
     """Synthesize a single normalized text chunk into an MP3 file with graceful fallback.
 
