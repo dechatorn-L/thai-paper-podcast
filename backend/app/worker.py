@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any
 
@@ -9,8 +12,13 @@ from arq.connections import RedisSettings
 
 from app.config import get_settings
 from app.database import JobStore
-from app.models import GenerationConfig, ScriptTurn
+from app.metrics import JOBS_COMPLETED
+from app.models import GenerationConfig, JobStatus, ScriptTurn
 from app.services.pipeline import run_podcast_pipeline, run_resynthesize_pipeline
+
+logger = logging.getLogger(__name__)
+
+JOB_TIMEOUT_SEC = 600
 
 
 async def startup(ctx: dict[str, Any]) -> None:
@@ -19,6 +27,25 @@ async def startup(ctx: dict[str, Any]) -> None:
     await store.init()
     ctx["settings"] = settings
     ctx["store"] = store
+
+
+async def _run_with_deadline(
+    ctx: dict[str, Any], job_id: str, pipeline: Coroutine[Any, Any, None]
+) -> None:
+    """Record a timed-out job as failed; ARQ's own timeout only cancels it, like a worker restart."""
+    try:
+        async with asyncio.timeout(JOB_TIMEOUT_SEC):
+            await pipeline
+    except TimeoutError:
+        logger.error("Job %s exceeded %s s", job_id, JOB_TIMEOUT_SEC)
+        JOBS_COMPLETED.labels(status="failed").inc()
+        await ctx["store"].update_progress(
+            job_id,
+            status=JobStatus.FAILED,
+            progress=100,
+            stage_message="ใช้เวลาประมวลผลนานเกินกำหนด",
+            error=f"งานใช้เวลาเกิน {JOB_TIMEOUT_SEC} วินาทีจึงถูกหยุด ลองลดความยาวตอนหรือใช้เสียง Edge",
+        )
 
 
 async def arq_run_podcast(
@@ -33,7 +60,7 @@ async def arq_run_podcast(
     pdf_paths: list[tuple[str, str]] | None = None,
 ) -> None:
     config = GenerationConfig.model_validate(config_dict)
-    await run_podcast_pipeline(
+    pipeline = run_podcast_pipeline(
         job_id=job_id,
         source_type=source_type,
         source_name=source_name,
@@ -44,6 +71,7 @@ async def arq_run_podcast(
         pdf_path=Path(pdf_path) if pdf_path else None,
         pdf_paths=[(name, Path(p)) for name, p in pdf_paths] if pdf_paths else None,
     )
+    await _run_with_deadline(ctx, job_id, pipeline)
 
 
 async def arq_run_resynthesize(
@@ -58,7 +86,7 @@ async def arq_run_resynthesize(
     custom_pronunciations: dict[str, str] | None = None,
 ) -> None:
     turns = [ScriptTurn.model_validate(item) for item in turns_dicts]
-    await run_resynthesize_pipeline(
+    pipeline = run_resynthesize_pipeline(
         job_id=job_id,
         title=title,
         turns=turns,
@@ -69,6 +97,7 @@ async def arq_run_resynthesize(
         store=ctx["store"],
         settings=ctx["settings"],
     )
+    await _run_with_deadline(ctx, job_id, pipeline)
 
 
 class WorkerSettings:
@@ -76,4 +105,4 @@ class WorkerSettings:
     on_startup = startup
     redis_settings = RedisSettings.from_dsn(get_settings().redis_url)
     max_jobs = 3
-    job_timeout = 600
+    job_timeout = JOB_TIMEOUT_SEC + 30  # backstop, must stay above the deadline that records the failure

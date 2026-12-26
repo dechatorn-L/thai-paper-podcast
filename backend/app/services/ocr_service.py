@@ -51,7 +51,8 @@ async def _ocr_page_gemini_vision(
         ],
         "generationConfig": {"temperature": 0.0},
     }
-    resp = await client.post(url, params={"key": api_key}, json=payload)
+    # Header, not ?key=: httpx logs full URLs and puts them in its error messages.
+    resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
     resp.raise_for_status()
     candidates = resp.json().get("candidates") or []
     if not candidates:
@@ -107,7 +108,7 @@ def resolve_ocr_provider(config: GenerationConfig, settings: Settings) -> tuple[
                 "model": (config.llm_model or settings.gemini_model).strip(),
             }
     if config.llm_provider == LLMProvider.OPENAI_COMPATIBLE:
-        if key := (config.llm_api_key or settings.openai_api_key or "").strip():
+        if key := config.openai_api_key(settings.openai_api_key):
             return "openai_vision", {
                 "api_key": key,
                 "base_url": (config.llm_base_url or settings.openai_base_url).strip(),
@@ -163,7 +164,10 @@ async def ocr_pdf_pages_async(
                     results[page_idx] = text
                     OCR_PAGES_PROCESSED.labels(provider=provider).inc()
             except Exception as exc:
-                logger.warning("OCR fallback (%s) failed for page %d: %s", provider, page_idx + 1, exc)
+                # Type only: some httpx errors quote the header that carries the API key.
+                logger.warning(
+                    "OCR fallback (%s) failed for page %d: %s", provider, page_idx + 1, type(exc).__name__
+                )
 
     if provider in ("gemini_vision", "openai_vision"):
         async with httpx.AsyncClient(timeout=60.0) as client:

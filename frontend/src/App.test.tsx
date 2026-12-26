@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
+import { LibraryPanel } from "./components/LibraryPanel";
 import { findActiveTurnIndex, formatBytes, formatTime } from "./utils";
 
 describe("utils", () => {
@@ -184,6 +185,24 @@ describe("App Studio UI", () => {
 
     const recallLabel = screen.getByText(/Active Recall Mode/i);
     expect(recallLabel).toBeInTheDocument();
+  });
+
+  it("tells the owner where to put the RSS token instead of linking to a feed that would be refused", () => {
+    render(
+      <LibraryPanel
+        jobs={[]}
+        activeJobId={null}
+        rssInfo={{
+          feed_url: "http://localhost:8000/api/rss/YOUR_TOKEN.xml",
+          private_token_enabled: true,
+          episode_count: 0,
+        }}
+        onSelectJob={vi.fn()}
+        onDeleteJob={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/RSS_FEED_TOKEN/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /XML/i })).not.toBeInTheDocument();
   });
 
   it("renders Private RSS Feed panel in Library tab and Pronunciation Dictionary in Inspector tab", async () => {

@@ -241,6 +241,24 @@ class JobStore:
             },
         )
 
+    async def fail_unfinished_jobs(self, *, stage_message: str, error: str) -> int:
+        """Close every queued or running job. Only safe while nothing else is processing jobs."""
+        async with self._connect() as db:
+            cur = await db.execute(
+                "UPDATE jobs SET status = ?, progress = 100, stage_message = ?, error = ?, updated_at = ? "
+                "WHERE status NOT IN (?, ?)",
+                (
+                    JobStatus.FAILED.value,
+                    stage_message,
+                    error,
+                    _now_iso(),
+                    JobStatus.COMPLETED.value,
+                    JobStatus.FAILED.value,
+                ),
+            )
+            await db.commit()
+            return cur.rowcount
+
     def _row_to_detail(self, row: aiosqlite.Row) -> JobDetail:
         return JobDetail(
             id=row["id"],

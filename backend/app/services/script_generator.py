@@ -77,6 +77,10 @@ _SOLO_PREFIXES = (
     "และประเด็นสุดท้าย ",
 )
 
+_MAX_PROMPT_SOURCE_CHARS = 24_000
+
+# Section header written by extract_multiple_pdfs_async
+_DOC_SECTION_RE = re.compile(r"\n\n(?=เอกสารที่ \d+ \()")
 _FENCE_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
 _WHITESPACE_RE = re.compile(r"\s+")
 _ENGLISH_TOKEN_RE = re.compile(r"[A-Za-z][A-Za-z0-9_-]{1,}")
@@ -148,6 +152,17 @@ def _extract_json_payload(raw_text: str) -> dict[str, Any]:
     return data
 
 
+def _fit_source_to_prompt(source_text: str, *, multi_doc: bool) -> str:
+    """Trim to the prompt budget; short documents stay whole and the long ones share what is left."""
+    sections = _DOC_SECTION_RE.split(source_text) if multi_doc else [source_text]
+    budget = _MAX_PROMPT_SOURCE_CHARS
+    shortest_first = sorted(range(len(sections)), key=lambda i: len(sections[i]))
+    for done, i in enumerate(shortest_first):
+        sections[i] = sections[i][: budget // (len(sections) - done)]
+        budget -= len(sections[i])
+    return "\n\n".join(sections)
+
+
 def _build_llm_prompt(
     source_text: str,
     config: GenerationConfig,
@@ -166,10 +181,11 @@ def _build_llm_prompt(
         "เริ่มจากเกริ่นนำ ประเด็นหลักทีละข้อ และปิดท้ายสรุป"
     )
 
+    is_multi_doc = bool(document_names and len(document_names) > 1)
     multi_doc_clause = (
         f"\nโหมดเปรียบเทียบหลายเอกสาร ({len(document_names)} ฉบับ: {', '.join(document_names)}): "
         "กรุณาเปรียบเทียบจุดเหมือน จุดต่าง วิธีการ และข้อสรุปร่วมระหว่างเอกสารแต่ละฉบับอย่างชัดเจน\n"
-        if document_names and len(document_names) > 1
+        if is_multi_doc
         else ""
     )
     recall_clause = (
@@ -193,7 +209,7 @@ def _build_llm_prompt(
         "4. ตอบกลับเป็น JSON เท่านั้น ตามโครงสร้างนี้:\n"
         '{"title": "ชื่อตอนภาษาไทยกระชับ", "turns": [{"speaker": "host_a", "text": "...", "turn_kind": "dialogue", "pause_after_sec": null}]}\n\n'
         f"ชื่อเอกสารอ้างอิง: {source_name}\n"
-        f"เนื้อหาต้นฉบับ:\n{source_text[:24_000]}"
+        f"เนื้อหาต้นฉบับ:\n{_fit_source_to_prompt(source_text, multi_doc=is_multi_doc)}"
     )
 
 
@@ -213,7 +229,8 @@ async def _generate_via_gemini(
         "generationConfig": {"temperature": 0.65, "responseMimeType": "application/json"},
     }
     async with httpx.AsyncClient(timeout=60.0) as client:
-        resp = await client.post(url, params={"key": api_key}, json=payload)
+        # Header, not ?key=: httpx logs full URLs and puts them in its error messages.
+        resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
         resp.raise_for_status()
         body = resp.json()
 
@@ -571,13 +588,16 @@ async def generate_podcast_script(
                 document_names=document_names,
             )
         except Exception as exc:
-            logger.warning("Gemini script generation failed, falling back to local: %s", exc)
+            # Type only: some httpx errors quote the header that carries the API key.
+            logger.warning(
+                "Gemini script generation failed, falling back to local: %s", type(exc).__name__
+            )
             return _fallback(
                 "gemini", f"Gemini unavailable ({type(exc).__name__}); used local extractive script"
             )
 
     if config.llm_provider == LLMProvider.OPENAI_COMPATIBLE:
-        api_key = (config.llm_api_key or settings.openai_api_key or "").strip()
+        api_key = config.openai_api_key(settings.openai_api_key)
         if not api_key:
             return _fallback(
                 "openai_compatible", "No OpenAI API key provided; used local extractive script"
@@ -594,7 +614,8 @@ async def generate_podcast_script(
             )
         except Exception as exc:
             logger.warning(
-                "OpenAI-compatible script generation failed, falling back to local: %s", exc
+                "OpenAI-compatible script generation failed, falling back to local: %s",
+                type(exc).__name__,
             )
             return _fallback(
                 "openai_compatible",

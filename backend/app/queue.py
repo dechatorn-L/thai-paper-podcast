@@ -39,6 +39,15 @@ class JobQueueManager:
             self._arq_pool = await create_pool(redis_settings)
             logger.info("JobQueueManager started in REDIS/ARQ mode (%s)", self.settings.redis_url)
         else:
+            # The in-memory queue died with the last process, and pasted text and BYOK keys are never
+            # saved, so these jobs cannot be resumed.
+            # shortcut: assumes one API process per data_dir, use QUEUE_BACKEND=redis to run several.
+            interrupted = await self.store.fail_unfinished_jobs(
+                stage_message="งานหยุดเพราะเซิร์ฟเวอร์รีสตาร์ต",
+                error="เซิร์ฟเวอร์รีสตาร์ตระหว่างประมวลผล กรุณาสร้างตอนนี้ใหม่อีกครั้ง",
+            )
+            if interrupted:
+                logger.warning("Marked %d interrupted job(s) as failed", interrupted)
             for idx in range(max(1, self.settings.local_worker_concurrency)):
                 task = asyncio.create_task(self._local_worker_loop(idx), name=f"local-worker-{idx}")
                 self._workers.append(task)

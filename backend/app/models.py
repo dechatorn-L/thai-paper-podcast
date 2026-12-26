@@ -118,6 +118,10 @@ class GenerationConfig(BaseModel):
     llm_model: str | None = None
     llm_base_url: str | None = None
 
+    def openai_api_key(self, server_key: str) -> str:
+        """The caller's own key, or the server's key unless the caller chose where it would be sent."""
+        return (self.llm_api_key or ("" if self.llm_base_url else server_key)).strip()
+
 
 class CreateTextJobRequest(BaseModel):
     text: str = Field(..., min_length=20, max_length=120_000)

@@ -181,7 +181,7 @@ async def test_scanned_pdf_vision_ocr_fallback(
         async def __aexit__(self, *args) -> None:
             pass
 
-        async def post(self, url: str, params=None, json=None):
+        async def post(self, url: str, headers=None, json=None):
             assert "generateContent" in url
             return httpx.Response(200, json=mock_gemini_ocr, request=httpx.Request("POST", url))
 
@@ -376,7 +376,7 @@ def test_multi_pdf_active_recall_and_private_rss_end_to_end(tmp_path) -> None:
         assert info.status_code == 200
         assert info.json()["private_token_enabled"] is True
         assert info.json()["episode_count"] == 1
-        assert "silpakorn-secret-2026.xml" in info.json()["feed_url"]
+        assert "silpakorn-secret-2026" not in info.text  # this endpoint has no auth
 
         # Unauthenticated RSS request rejected
         assert client.get("/api/rss.xml").status_code == 403

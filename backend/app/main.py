@@ -488,7 +488,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def get_rss_info(request: Request) -> RssFeedInfo:
         episodes = await store.list_completed_jobs(limit=50)
         base = str(request.base_url).rstrip("/") or cfg.public_base_url.rstrip("/")
-        path = f"/api/rss/{cfg.rss_feed_token}.xml" if cfg.rss_feed_token else "/api/rss.xml"
+        # Anyone can call this endpoint, so it shows where the token goes, never the token itself.
+        path = "/api/rss/YOUR_TOKEN.xml" if cfg.rss_feed_token else "/api/rss.xml"
         return RssFeedInfo(
             feed_url=f"{base}{path}",
             private_token_enabled=bool(cfg.rss_feed_token),

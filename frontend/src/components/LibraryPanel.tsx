@@ -99,6 +99,14 @@ export function LibraryPanel({
               )}
             </p>
             <p className="mt-1.5 break-all font-mono text-xs text-[#EAE5DC]">{feedUrl}</p>
+            {rssInfo?.private_token_enabled && (
+              <p className="mt-1.5 text-xs text-[#C4BDB3]">
+                {tr(
+                  "แทน YOUR_TOKEN ในลิงก์ด้วยค่า RSS_FEED_TOKEN ที่ตั้งไว้บนเซิร์ฟเวอร์",
+                  "Replace YOUR_TOKEN in the link with the RSS_FEED_TOKEN set on the server.",
+                )}
+              </p>
+            )}
           </div>
         </div>
 
@@ -117,14 +125,16 @@ export function LibraryPanel({
               {copiedRss ? tr("คัดลอกแล้ว", "Copied") : tr("คัดลอกลิงก์ RSS", "Copy RSS URL")}
             </span>
           </button>
-          <a
-            href={feedUrl}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-white/10 px-3.5 py-2 text-xs font-medium text-[#F6F4EF] transition hover:bg-white/18"
-          >
-            XML <ExternalLink className="h-3 w-3" aria-hidden="true" />
-          </a>
+          {!rssInfo?.private_token_enabled && (
+            <a
+              href={feedUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-[40px] items-center gap-1 rounded-full bg-white/10 px-3.5 py-2 text-xs font-medium text-[#F6F4EF] transition hover:bg-white/18"
+            >
+              XML <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+          )}
         </div>
       </div>
 
