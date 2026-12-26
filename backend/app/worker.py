@@ -30,6 +30,7 @@ async def arq_run_podcast(
     config_dict: dict[str, Any],
     raw_text: str | None = None,
     pdf_path: str | None = None,
+    pdf_paths: list[tuple[str, str]] | None = None,
 ) -> None:
     config = GenerationConfig.model_validate(config_dict)
     await run_podcast_pipeline(
@@ -41,6 +42,7 @@ async def arq_run_podcast(
         settings=ctx["settings"],
         raw_text=raw_text,
         pdf_path=Path(pdf_path) if pdf_path else None,
+        pdf_paths=[(name, Path(p)) for name, p in pdf_paths] if pdf_paths else None,
     )
 
 
@@ -52,6 +54,8 @@ async def arq_run_resynthesize(
     turns_dicts: list[dict[str, Any]],
     speaking_rate: float,
     add_intro_outro: bool,
+    tts_engine: str | None = None,
+    custom_pronunciations: dict[str, str] | None = None,
 ) -> None:
     turns = [ScriptTurn.model_validate(item) for item in turns_dicts]
     await run_resynthesize_pipeline(
@@ -60,6 +64,8 @@ async def arq_run_resynthesize(
         turns=turns,
         speaking_rate=speaking_rate,
         add_intro_outro=add_intro_outro,
+        tts_engine=tts_engine,
+        custom_pronunciations=custom_pronunciations,
         store=ctx["store"],
         settings=ctx["settings"],
     )

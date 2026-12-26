@@ -1,4 +1,4 @@
-name: CI — Lint, Regression Tests, Frontend Build & Docker
+name: CI — Lint, Regression Tests, Audio RTF Gate, Frontend Build & Docker
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
 
 jobs:
   backend-tests:
-    name: Backend (Ruff + Thai NLP Regression + FFmpeg Integration)
+    name: Backend (Ruff + Thai NLP Regression + FFmpeg Integration + RTF Gate)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -32,6 +32,18 @@ jobs:
 
       - name: Run Pytest Suite
         run: .venv/bin/pytest -v
+
+      - name: Run Audio/RTF Regression Gate
+        working-directory: .
+        run: |
+          backend/.venv/bin/python -c "
+          import asyncio, json
+          from loadtest.run_local_benchmark import run_benchmark
+          res = asyncio.run(run_benchmark())
+          print(json.dumps(res, indent=2))
+          assert res['preprocess_preview']['p95_ms'] < 250, 'Preprocess P95 latency exceeded 250ms'
+          assert res['async_podcast_jobs']['avg_rtf'] < 1.0, 'Audio RTF regression: avg_rtf >= 1.0'
+          "
 
   frontend-tests:
     name: Frontend (TypeCheck + Vitest + Production Build)
@@ -68,8 +80,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate docker-compose.yml
-        run: docker compose config -q
+      - name: Validate docker-compose.yml & observability stack
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q
 
       - name: Build backend & frontend images
         run: docker compose build api frontend

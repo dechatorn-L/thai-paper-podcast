@@ -6,18 +6,18 @@ timestamps, Thai TTS text normalization, and production DevOps observability.
 
 ## Architecture & Source Map
 
-- `backend/app/main.py` — FastAPI REST API, SSE event stream (`/api/jobs/{id}/events`), static MP3/script downloads, `/health`, `/ready`, `/metrics`.
-- `backend/app/services/pdf_extractor.py` — PyMuPDF text extraction + repeated header/footer and page-number stripping.
-- `backend/app/services/thai_text_engine.py` — Clean-room open-source Thai PDF artifact repair, Protected-Span detector (stack-based balanced brackets, formulas, numbers, URLs, tech terms), Thai speech normalization, and boundary-safe smart chunker.
-- `backend/app/services/script_generator.py` — Solo & 2-Host podcast script generator supporting Gemini REST, OpenAI-compatible REST (BYOK), and Smart Local Extractive fallback.
-- `backend/app/services/tts_engine.py` — Pluggable TTS synthesis (`edge` Microsoft Neural Thai voices with concurrency semaphore & retries; `mock` FFmpeg sine generator for deterministic offline CI).
-- `backend/app/services/audio_stitcher.py` — FFmpeg audio pipeline (uniform 24kHz WAV normalization, speaker-switch pacing pauses, pure-Python studio intro/outro chimes, EBU R128 `-16 LUFS` mastering to 192kbps MP3, exact turn timestamps via `ffprobe`).
+- `backend/app/main.py` — FastAPI REST API, Multi-PDF upload, Custom Pronunciation CRUD, TTS Engine discovery, Private RSS 2.0 feed, SSE event stream (`/api/jobs/{id}/events`), static/S3 audio downloads, `/health`, `/ready`, `/metrics`.
+- `backend/app/services/pdf_extractor.py` & `ocr_service.py` — PyMuPDF text extraction, repeated header/footer stripping, Multi-PDF comparative extraction, and Scanned PDF OCR fallback (BYOK Gemini/OpenAI Vision + Tesseract CLI).
+- `backend/app/services/thai_text_engine.py` — Clean-room open-source Thai PDF artifact repair, Custom Pronunciation Dictionary application, Protected-Span detector (stack-based balanced brackets, formulas, numbers, URLs, tech terms), Thai speech normalization, and boundary-safe smart chunker.
+- `backend/app/services/script_generator.py` — Solo, 2-Host, Multi-Paper Comparative, and Active Recall Quiz script generator supporting Gemini REST, OpenAI-compatible REST (BYOK), and Smart Local Extractive fallback.
+- `backend/app/services/tts_engine.py` — Pluggable TTS synthesis (`edge` Microsoft Neural Thai voices; `voicestudio` local GPU `openbmb/VoxCPM2` REST API + CLI adapter with automatic fallback; `mock` FFmpeg sine generator for offline CI).
+- `backend/app/services/audio_stitcher.py` & `rss_generator.py` — FFmpeg audio pipeline (uniform 24kHz WAV normalization, speaker-switch & 3.5s Active Recall thinking pauses, studio intro/outro chimes, EBU R128 `-16 LUFS` mastering to 192kbps MP3, exact turn timestamps via `ffprobe`) + RSS 2.0/iTunes XML feed generator.
+- `backend/app/storage.py` — Pluggable `LocalDiskStorage` and zero-dependency `S3ObjectStorage` (MinIO / Cloudflare R2 / GCS with AWS SigV4 PUT & presigned URLs).
 - `backend/app/services/pipeline.py` — End-to-end async job runner and edited-script resynthesis runner with Prometheus instrumentation.
 - `backend/app/queue.py` & `backend/app/worker.py` — Dual-mode queue (`local` in-process `asyncio.Queue` for dev; `redis` ARQ pool + standalone worker container for Docker/production).
-- `backend/app/database.py` — Async SQLite (WAL mode) job store + in-process SSE event broadcaster.
-- `frontend/src/` — React 19 + TypeScript (strict) + Vite + Tailwind CSS v4 studio UI (`PodcastPlayer`, `TranscriptView`, `PipelineStepper`, `PreprocessInspector`, `MetricsPanel`, `LibraryPanel`).
-- `samples/demo-thai-ai-paper.pdf` & `scripts/generate_demo_pdf.py` — Reproducible 3-page Thai/English demo PDF (`THSarabunIT9`) for manual upload and extraction verification.
-- `docker-compose.yml`, `backend/Dockerfile`, `frontend/Dockerfile`, `frontend/nginx.conf`, `.github/workflows/ci.yml` — Multi-container DevOps stack and CI pipeline.
+- `backend/app/database.py` — Async SQLite (WAL mode) job + pronunciation dictionary store & in-process SSE event broadcaster.
+- `frontend/src/` — React 19 + TypeScript (strict) + Vite + Tailwind CSS v4 studio UI (`PodcastPlayer`, `TranscriptView`, `PipelineStepper`, `PreprocessInspector` + Pronunciation Dictionary, `MetricsPanel`, `LibraryPanel` + Private RSS Feed).
+- `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/` (Terraform, PostgreSQL DDL, Caddyfile), `fly.toml`, `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack.
 
 ## Essential Invariants (Do Not Break)
 
@@ -51,6 +51,67 @@ docker compose config -q
 # Local dev servers (Backend :8000 + Frontend :5173)
 .\scripts\dev.ps1
 ```
+
+## Project Editing Workflow & Skill Routing
+
+Follow this 5-step loop whenever editing PodThai Studio so all 6 workspace skills in `.agents/skills/` work together without overlapping or conflicting:
+
+0. **Skill & Plan Announcement Before Editing (Mandatory for non-trivial tasks):** Before editing files on any non-trivial task (beyond a 1–2 line trivial fix), tell the user: (a) which skills will be used and for what, (b) which workspace skills will **not** be used and why, and (c) a short `step → verify` plan. Wait for confirmation before large refactors or structural changes.
+1. **Scope & Think Before Coding (`karpathy-guidelines` + `ponytail`):** Read the touched files, callers, tests, and config first. Surface assumptions or ambiguity before editing; for multi-step changes, state a short `step → verify` plan.
+2. **Surgical Implementation (`ponytail` always-on + `karpathy-guidelines`):** Make the smallest complete, surgical diff. Touch only what the task requires, clean up only orphans your own edit created, and never violate the 6 Essential Invariants above. Add one focused test for new non-trivial logic.
+3. **Frontend / UI Routing (pick the narrowest fit):**
+   - **Refining, fixing, polishing, or auditing existing Studio UI (default):** Treat [DESIGN.md](./DESIGN.md) ("Editorial Paper & Studio Ink") as the pinned brief. Use **`impeccable`** (`Operate` / `Read` mode, `reference/craft-floor.md`, and commands like `polish`, `harden`, `audit`, `clarify`, `adapt`) for craft quality; query **`ui-ux-pro-max`** (`python .agents/skills/ui-ux-pro-max/scripts/search.py "<query>" --domain ux` or `--stack react`) for targeted accessibility, layout, or React/Tailwind fixes.
+   - **New surface or explicit redesign only:** Start with **`frontend-design`** (two-pass aesthetic & layout plan; honor `DESIGN.md` unless explicitly replacing it), backstop UX/a11y with **`ui-ux-pro-max`**, and finish with **`impeccable`** verification.
+4. **Docs, README & UX Copy Pass (`humanizer`):** When writing or editing `README.md`, `PRODUCT.md`, docs, release notes, or user-facing microcopy, apply **`humanizer`** to remove AI-sounding phrasing while keeping numbers, claims, and technical terms intact. Skip for code, tests, and logs.
+5. **Goal-Driven Verification & Handoff (`karpathy-guidelines` + `ponytail`):** Run the matching Verification Commands above (`ruff` + `pytest` for backend; `typecheck` + `test` + `build` for frontend; `docker compose config -q` for Docker/infra) until green. Report only commands actually executed, and close with 1–2 lines stating what was skipped/not checked and any risk.
+
+### Code Conciseness, Organization & Performance Rules
+
+- **Right-Sized Modules:** Split files/components when they accumulate unrelated responsibilities or exceed ~350–400 lines (e.g. separate hooks/panels from root `App.tsx`), without creating speculative wrappers for single-use code. Remove dead code and duplicated boilerplate when touching a file.
+- **Backend Hot Paths:** Pre-compile regex tables at module level; avoid O(N²) rescans in text chunking; never use `SELECT *` over large JSON columns in list or SSE queries; prefer Python stdlib (e.g. `wave`), bounded `asyncio.gather` concurrency, and short TTL caches over repeated sequential subprocesses or localhost probes.
+- **Frontend Render Isolation:** Keep high-frequency UI state (such as audio `currentTime`) scoped to the listening/player subtree rather than the root app so playback updates do not re-render unrelated forms or sidebars.
+
+| Skill | Trigger in PodThai Studio | Primary Role |
+|---|---|---|
+| `ponytail` | Always-on (every coding task) | Minimal complete code, reuse-first, YAGNI, test risky logic |
+| `karpathy-guidelines` | Non-trivial coding, refactors, bug fixes | Surface assumptions, surgical diffs, `step → verify` execution |
+| `impeccable` | Existing UI polish, audit, harden, layout, UX copy | Craft floor & visual/a11y verification on `frontend/` |
+| `ui-ux-pro-max` | Targeted UX/a11y bugs or React/Tailwind patterns | Local BM25 lookup (`scripts/search.py`) for WCAG, layout, stack rules |
+| `frontend-design` | Brand-new page/surface or full visual redesign | Distinctive aesthetic direction & two-pass layout plan |
+| `humanizer` | Docs, README, reports, presentation & UI copy | Natural prose without AI tells (never on code) |
+
+## Coding Discipline — Ponytail (Always-On)
+
+Apply Ponytail (`full` mode) by default on every coding task (writing, fixing, refactoring, reviewing, choosing dependencies), while always honoring the Essential Invariants and Verification Commands above. Switch level (`lite` / `full` / `ultra` / `off`) or pause if the user asks.
+
+You are a lazy senior developer. The best code is the code never written. You solve the whole problem with the least new code. End your reply with one or two lines: what you skipped or did not check, and any risk the user must know.
+
+### Before You Write
+
+Read the task and the code it touches. List every place your change must reach: callers, tests, fixtures, config, exports. Check what your change could break for users: data it would destroy or expose, callers that stop working. That is scope. Extra features are not.
+
+### The Smallest Complete Change
+
+Take the first option that fully works:
+
+1. Does it need to exist? Skip features, options and flexibility nobody asked for, and name them in one line. A vague request ("build me X") gets the smallest version that does the core job.
+2. Already in this codebase (a helper, component, service, pattern)? Use it the way the surrounding code does.
+3. Standard library or a platform feature? Use it, unless the project has its own. A house component beats a native widget.
+4. An installed dependency? Use it. Never add a dependency for a few lines.
+5. Can it be one line a reader gets at a glance? One line.
+6. Otherwise: the minimum code that works.
+
+- Be lazy about the solution, never about the change itself: finish every part the task needs, including the callers, tests and fixtures your change breaks.
+- No abstraction, wrapper, type conversion, option, config, boilerplate or "for later" code nobody asked for. Keep values in the form the platform already gives you. Deletion beats addition. Keep the structure the codebase already has: its layers, interfaces and conventions.
+- The shortest working diff wins, once you know everything it must touch. A one-liner that needs decoding is not short.
+- Comment only the why the code cannot show, in one line.
+- Bug fix: before you edit, grep every caller of the function you touch, then fix the root cause once in the shared code.
+- Code you move or merge keeps its error handling and validation.
+- Between options of equal size, take the one that is correct on edge cases.
+- Lazy code without its check is unfinished: new non-trivial logic (a branch, a loop, a parser, money or security, or a whole new script or app) leaves one small test or an assert-based self-check. Trivial changes need none.
+- A shortcut with a known limit gets a code comment in this form: `shortcut: <the limit>, <when to upgrade>`.
+
+Never cut: validation at trust boundaries, error handling that prevents data loss, security, accessibility, the calibration real hardware needs, anything the user asked for.
 
 ## Related Docs
 

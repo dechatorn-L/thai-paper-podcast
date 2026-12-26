@@ -1,12 +1,12 @@
 # Roadmap — PodThai Studio
 
-แผนพัฒนา 4 เฟสสำหรับ **Thai Study / Paper-to-Podcast Generator** ตั้งแต่ MVP ใช้งานจริงไปจนถึงระบบ Production Cloud + DevOps เต็มรูปแบบ
+แผนพัฒนาครบทั้ง 4 เฟสสำหรับ **Thai Study / Paper-to-Podcast Generator** ตั้งแต่ MVP ใช้งานจริงไปจนถึงระบบ Local GPU TTS, Cloud Observability และ Multi-Paper Study Companion
 
 คำศัพท์เฉพาะอ้างอิงจาก [GLOSSARY.md](../GLOSSARY.md) และการตัดสินใจด้านสถาปัตยกรรมอยู่ใน [docs/adr/](./adr/)
 
 ---
 
-## เฟส 1: Core Pipeline, Web Studio & DevOps Foundation (เสร็จ 2026-12-24)
+## เฟส 1: Core Pipeline, Web Studio & DevOps Foundation (✅ เสร็จ 2026-12-24)
 
 **เป้าหมาย:** สร้างระบบแปลง PDF/ข้อความภาษาไทย–อังกฤษเป็นไฟล์พอดแคสต์ `.mp3` ที่ใช้งานได้จริงทันทีแบบ Zero-Friction พร้อมมาตรฐาน DevOps พื้นฐานครบชุด
 
@@ -15,47 +15,48 @@
 - **Script Generator:** รองรับ Solo & 2-Host, 3 สไตล์ (`conversational`, `academic`, `exam_prep`), 3 ระดับความยาว, Gemini & OpenAI-compatible BYOK + Smart Local Extractive fallback ([ADR 0003](./adr/0001-architecture-and-thai-pdf-decisions.md))
 - **TTS & FFmpeg Mastering:** Edge-TTS เสียงไทย 2 พิธีกร (`Premwadee`, `Niwat`) + FFmpeg `loudnorm -16 LUFS` + Studio Chimes + `ffprobe` exact timestamps ([ADR 0004](./adr/0001-architecture-and-thai-pdf-decisions.md))
 - **Async API & Web Studio:** FastAPI + SQLite WAL + Dual-Mode Queue (`local` / `redis` ARQ) + SSE live stepper + Synced Transcript & Inline Resynthesize + Thai NLP Inspector + Prometheus `/metrics`
-- **DevOps & CI:** Multi-stage Dockerfiles, `docker-compose.yml` (`redis`, `api`, `worker`, `frontend`), GitHub Actions CI, และไฟล์ตัวอย่าง `samples/demo-thai-ai-paper.pdf`
-
-**หลักฐานการตรวจสอบ:**
-- `ruff check` 0 errors, `pytest` **31/31 passed**, `tsc --noEmit` 0 errors, `vitest` **4/4 passed**, `vite build` ผ่าน, `docker compose config -q` ผ่าน
-- Live E2E บน `samples/demo-thai-ai-paper.pdf` ผ่าน Vite Proxy → FastAPI → Edge-TTS → FFmpeg: ได้ `.mp3` ยาว **111.16 วินาที (2.67 MB)**, **RTF = 0.623x**, SSE 13 events
+- **DevOps & CI:** Multi-stage Dockerfiles, `docker-compose.yml`, GitHub Actions CI, และไฟล์ตัวอย่าง `samples/demo-thai-ai-paper.pdf`
 
 ---
 
-## เฟส 2: Visual Verification, OCR Fallback & Local Open-Source TTS
+## เฟส 2: Local Open-Source GPU TTS, OCR Fallback & Custom Pronunciation Dictionary (✅ เสร็จ 2026-12-24)
 
-**เป้าหมาย:** ปิดช่องว่างการใช้งานกับไฟล์ PDF สแกนที่เป็นภาพ และเพิ่มตัวเลือก TTS แบบรันออฟไลน์บนเครื่อง/GPU เองโดยไม่พึ่ง Edge-TTS อย่างเดียว
+**เป้าหมาย:** เชื่อมโมเดล TTS แบบรันออฟไลน์บน GPU เครื่องเองจาก `cutcut`, ปิดช่องว่างไฟล์ PDF สแกนภาพ และเพิ่มพจนานุกรมคำอ่านเฉพาะทาง
 
-**ขอบเขตงาน:**
-- ทดสอบเปิดใช้งานจริงบนเบราว์เซอร์ Chrome + มือถือ และรันทดสอบ `docker compose up --build` แบบเต็มสแต็กบน Docker Desktop
-- เพิ่ม **Scanned PDF OCR Fallback** (เช่น Typhoon OCR / PaddleOCR / Vision LLM BYOK) เมื่อ `pymupdf` ตรวจพบหน้า PDF ที่ไม่มีชั้นข้อความ
-- เพิ่ม Pluggable TTS Adapters ใน `tts_engine.py`:
-  - **Local Piper / Kokoro / F5-TTS (Thai)** สำหรับรันออฟไลน์หรือรันบน GPU Worker พร้อมเปรียบเทียบ Latency และ RTF
-- เพิ่มตัวเลือก Custom Pronunciation Dictionary (พจนานุกรมคำอ่านเฉพาะทางที่ผู้ใช้กำหนดเอง เช่น ชื่ออาจารย์ ชื่อโมเดล หรือตัวย่อเฉพาะคณะ)
-
-**คำถามที่ยังเปิดอยู่:**
-- สำหรับโหมด Local GPU TTS จะเลือกโมเดลเปิดตัวใดเป็น default (Piper เร็วมากบน CPU vs F5-TTS ไทยคุณภาพสูงบน GPU)?
+**ส่งมอบแล้ว:**
+- **Local GPU Open-Source TTS (`voicestudio` / `openbmb/VoxCPM2`):** เพิ่ม Pluggable Adapter ใน `tts_engine.py` เชื่อมกับ **VoiceStudio** (`http://localhost:3900/v1/audio/speech` + CLI fallback `voicestudio speak`) สำหรับโมเดล `openbmb/VoxCPM2` (`Apache-2.0`, 48 kHz CUDA) ที่ติดตั้งอยู่ใน `C:\Projects\GO_ON\cutcut\tools\VoiceStudio`, ดึงโปรไฟล์เสียงอัตโนมัติ (`/api/tts/engines`, `/api/voices`), และสลับกลับ Edge-TTS อัตโนมัติพร้อมนับ `podcast_tts_fallbacks_total` หากปิดแอปอยู่
+- **Scanned PDF OCR Fallback (`ocr_service.py`):** ตรวจจับหน้า PDF ภาพสแกน (< 20 chars) และถอดข้อความอัตโนมัติด้วย **Gemini Vision / OpenAI Vision (BYOK)** หรือ **Tesseract CLI (`tha+eng`)** พร้อมนับ `podcast_ocr_pages_total`
+- **Custom Pronunciation Dictionary:** ตาราง SQLite `pronunciation_rules` + REST CRUD (`/api/pronunciations`) + UI จัดการและทดสอบคำอ่านสดในแท็บ **Thai NLP & พจนานุกรม**
 
 ---
 
-## เฟส 3: Cloud Deployment, Observability Stack & Load Testing (วิชา DevOps & Cloud)
+## เฟส 3: Cloud Architecture, Observability Stack, Load Testing & IaC (✅ เสร็จ 2026-12-24)
 
-**เป้าหมาย:** ยกระดับสู่ Production Cloud Architecture สำหรับนำเสนอในวิชา `Practical DevOps and Cloud Engineering` และเป็นผลงานหลักใน Portfolio
+**เป้าหมาย:** ยกระดับสู่ Production Cloud Architecture สำหรับนำเสนอในวิชา `Practical DevOps and Cloud Engineering` และ Portfolio
 
-**ขอบเขตงาน:**
-- แยก Storage ออกจาก Local Disk เป็น **PostgreSQL** (metadata) + **Object Storage** (MinIO สำหรับ local / Cloudflare R2 หรือ GCS สำหรับ cloud) พร้อม Signed URLs
-- เพิ่ม **Prometheus + Grafana** ใน `docker-compose.observability.yml` พร้อม Dashboard แสดง P95 Latency ราย stage, Queue Depth, RTF distribution และ LLM Fallback Rate
-- เขียนสคริปต์ **Load Testing** ด้วย `k6` หรือ `Locust` ทดสอบ concurrent requests และสรุปกราฟ throughput + ต้นทุนต่อ 1,000 นาทีเสียงลงใน `README.md`
-- Deploy ขึ้น Cloud จริง (เช่น Cloud Run / Fly.io / VPS + Caddy HTTPS) พร้อม Infrastructure-as-Code (`Terraform` หรือสคริปต์ Provisioning) และ Automated CD ใน GitHub Actions
+**ส่งมอบแล้ว:**
+- **Object Storage & PostgreSQL Readiness:** เพิ่ม `backend/app/storage.py` รองรับ `LocalDiskStorage` และ `S3ObjectStorage` (MinIO / Cloudflare R2 / GCS S3-interop พร้อม Pure-Python AWS SigV4 PUT & Presigned GET URLs) + DDL `infra/postgres/init.sql`
+- **Full Observability Stack (`docker-compose.observability.yml`):** เพิ่ม `prometheus`, `grafana` (Auto-provisioned Dashboard `podthai-studio-dashboard.json` แสดง P95 Stage Latency, RTF P50/P95, Active Jobs, OCR Pages และ Fallbacks), `minio`, และ `postgres`
+- **Load Testing & Cost Report (`loadtest/`):** สคริปต์ `k6-script.js`, `locustfile.py` และ `run_local_benchmark.py` — วัดผลจริงได้ **146.5 RPS** (`P95 = 155.71 ms`) และ **avg RTF = 0.233x** (14.7 audio-min/wall-min) พร้อมตารางต้นทุนใน `README.md`
+- **Cloud IaC & Automated CI/CD:** Terraform Cloud Run + GCS (`infra/terraform/`), `fly.toml`, VPS Caddy HTTPS (`infra/vps/Caddyfile`), อัปเกรด `.github/workflows/ci.yml` ด้วย Audio/RTF Regression Gate และเพิ่ม `.github/workflows/cd.yml` สำหรับ publish GHCR
 
 ---
 
-## เฟส 4: Multi-Paper Study Companion & Podcast Distribution
+## เฟส 4: Multi-Paper Study Companion & Podcast Distribution (✅ เสร็จ 2026-12-24)
 
 **เป้าหมาย:** ต่อยอดจาก "เอกสารเดียวต่อตอน" เป็นเครื่องมือช่วยเรียนและทบทวนประจำวัน
 
-**ขอบเขตงาน:**
-- **Multi-PDF Synthesis:** อัปโหลดหลายสไลด์หรือเปเปอร์หลายฉบับมาสรุปเปรียบเทียบกันในพอดแคสต์ตอนเดียว
-- **Active Recall Mode:** สร้างคำถามทบทวน 3–5 ข้อท้ายตอนพร้อมเว้นช่วงให้คิดและเฉลยด้วยเสียง
-- **Private RSS Feed Export:** สร้างลิงก์ RSS ส่วนตัวเพื่อให้เปิดฟังตอนที่สร้างไว้บนแอปพอดแคสต์ในมือถือ (Apple Podcasts / Pocket Casts / Spotify) ได้โดยตรง
+**ส่งมอบแล้ว:**
+- **Multi-PDF Comparative Synthesis (`POST /api/jobs/multi-pdf`):** อัปโหลด 2–5 ไฟล์ PDF พร้อมกันใน UI เพื่อสร้างพอดแคสต์เปรียบเทียบจุดเหมือน จุดต่าง และข้อสรุปร่วมในตอนเดียว
+- **Active Recall Quiz Mode:** ปุ่มเปิด/ปิดใน Studio สร้างคำถามทบทวน 3 ข้อท้ายตอน (`turn_kind="recall_question"`) พร้อม **เว้นช่วงเงียบ 3.5 วินาที** ในไฟล์เสียงด้วย FFmpeg ก่อนเฉลย (`recall_answer`) และแสดง Badge ชัดเจนใน Transcript
+- **Private RSS 2.0 + iTunes Feed (`rss_generator.py`):** Endpoints `/api/rss/info`, `/api/rss.xml` และ `/api/rss/{token}.xml` (รองรับ Token ป้องกันส่วนตัว) พร้อมปุ่มคัดลอกลิงก์ในแท็บ **คลัง & RSS Feed**
+
+---
+
+## หลักฐานการตรวจสอบล่าสุด (Verified 2026-12-24)
+
+- **Backend:** `ruff check app tests` 0 errors · `pytest -v` **40/40 passed** (ครอบคลุม Phase 1–4 ครบทุกโมดูล)
+- **Frontend:** `tsc --noEmit` 0 errors · `vitest run` **6/6 passed** · `vite build` ผ่าน
+- **Docker Compose:** `docker compose config -q` และ `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` ผ่านทั้งคู่
+- **Load Benchmark:** `loadtest/run_local_benchmark.py` วัดได้ **146.5 RPS (P95 155.71 ms)** และ **8 concurrent jobs avg RTF = 0.233x**
+- **หมายเหตุการรันสภาพแวดล้อมภายนอก:** Docker Desktop daemon ยังไม่ได้เปิดขณะรันทดสอบ และ Cloud Deploy จริงรอใส่ `gcp_project_id` / บัญชี Fly.io ของผู้ใช้

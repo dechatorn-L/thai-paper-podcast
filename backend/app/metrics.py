@@ -20,10 +20,22 @@ LLM_FALLBACKS = Counter(
     ["requested_provider"],
 )
 
+TTS_FALLBACKS = Counter(
+    "podcast_tts_fallbacks_total",
+    "Total times local TTS fell back to Edge-TTS",
+    ["requested_engine"],
+)
+
 TTS_CHUNKS_SYNTHESIZED = Counter(
     "podcast_tts_chunks_total",
     "Total TTS chunks synthesized",
     ["engine"],
+)
+
+OCR_PAGES_PROCESSED = Counter(
+    "podcast_ocr_pages_total",
+    "Total scanned PDF pages extracted via OCR fallback",
+    ["provider"],
 )
 
 STAGE_LATENCY_SECONDS = Histogram(

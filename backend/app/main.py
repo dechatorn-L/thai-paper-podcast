@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint for Thai Study / Paper-to-Podcast Generator."""
+"""FastAPI application entrypoint for PodThai Studio (Thai Study / Paper-to-Podcast Generator)."""
 
 from __future__ import annotations
 
@@ -9,10 +9,17 @@ import shutil
 import uuid
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from app import __version__
@@ -20,6 +27,7 @@ from app.config import Settings, get_settings
 from app.database import JobStore
 from app.metrics import JOBS_CREATED
 from app.models import (
+    CreatePronunciationRequest,
     CreateTextJobRequest,
     GenerationConfig,
     JobDetail,
@@ -27,14 +35,20 @@ from app.models import (
     JobSummary,
     PreprocessPreviewRequest,
     PreprocessResult,
+    PronunciationRule,
     ResynthesizeRequest,
+    RssFeedInfo,
     SampleDocument,
+    TTSEngineStatus,
     VoiceOption,
 )
 from app.queue import JobQueueManager
 from app.services.audio_stitcher import check_ffmpeg_available
+from app.services.rss_generator import build_podcast_rss_xml
 from app.services.samples import SAMPLE_DOCUMENTS, VOICE_OPTIONS
 from app.services.thai_text_engine import chunk_text_smart
+from app.services.tts_engine import discover_voicestudio_status, list_tts_engines
+from app.storage import create_storage
 
 logging.basicConfig(
     level=logging.INFO,
@@ -61,11 +75,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await queue.stop()
 
     app = FastAPI(
-        title="Thai Study & Paper-to-Podcast Generator API",
+        title="PodThai Studio — Thai Study & Paper-to-Podcast Generator API",
         description=(
-            "Convert Thai/English PDF papers and lecture slides into studio-quality Thai "
-            "Solo or 2-Host podcasts with protected-span Thai TTS normalization, Edge-TTS, "
-            "FFmpeg loudness mastering, SSE progress streaming, and Redis/ARQ job queue."
+            "Convert Thai/English PDF papers (single or multi-PDF, with Vision/Tesseract OCR fallback) "
+            "into studio-quality Thai Solo or 2-Host podcasts with protected-span Thai TTS normalization, "
+            "custom pronunciation dictionary, Edge-TTS + Local VoiceStudio (openbmb/VoxCPM2), "
+            "Active Recall Quiz pauses, FFmpeg -16 LUFS mastering, RSS 2.0 feed, SSE streaming, and Redis/ARQ."
         ),
         version=__version__,
         lifespan=lifespan,
@@ -79,14 +94,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    def _parse_config_json(config_json: str) -> GenerationConfig:
+        try:
+            return GenerationConfig.model_validate_json(config_json)
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Invalid config_json: {exc}",
+            ) from exc
+
+    def _validate_pdf_bytes(filename: str, raw_bytes: bytes) -> None:
+        if not filename.lower().endswith(".pdf"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"รองรับเฉพาะไฟล์ .pdf เท่านั้น ({filename})",
+            )
+        if len(raw_bytes) > cfg.max_upload_mb * 1024 * 1024:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"ขนาดไฟล์เกินกำหนด ({cfg.max_upload_mb} MB): {filename}",
+            )
+        if not raw_bytes.startswith(b"%PDF"):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"ไฟล์ที่อัปโหลดไม่ใช่ไฟล์ PDF ที่ถูกต้อง ({filename})",
+            )
+
+    async def _render_rss_feed(
+        request: Request, feed_path: str, supplied_token: str | None
+    ) -> Response:
+        if cfg.rss_feed_token and supplied_token != cfg.rss_feed_token:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid RSS feed token")
+        episodes = await store.list_completed_jobs(limit=50)
+        base = str(request.base_url).rstrip("/") or cfg.public_base_url.rstrip("/")
+        xml_text = build_podcast_rss_xml(episodes=episodes, base_url=base, feed_path=feed_path)
+        return Response(content=xml_text, media_type="application/rss+xml; charset=utf-8")
+
+    # --- Observability & Catalog ---
+
     @app.get("/health", tags=["Observability"])
     async def health() -> dict[str, object]:
+        vs_available, _ = await discover_voicestudio_status(cfg)
         return {
             "status": "ok",
             "version": __version__,
             "ffmpeg": check_ffmpeg_available(),
             "queue_backend": cfg.queue_backend,
             "tts_engine": cfg.tts_engine,
+            "storage_backend": cfg.storage_backend,
+            "voicestudio_available": vs_available,
         }
 
     @app.get("/ready", tags=["Observability"])
@@ -107,19 +163,54 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/voices", response_model=list[VoiceOption], tags=["Catalog"])
     async def list_voices() -> list[VoiceOption]:
-        return VOICE_OPTIONS
+        _, vs_voices = await discover_voicestudio_status(cfg)
+        return [*VOICE_OPTIONS, *vs_voices]
+
+    @app.get("/api/tts/engines", response_model=list[TTSEngineStatus], tags=["Catalog"])
+    async def get_tts_engines() -> list[TTSEngineStatus]:
+        return await list_tts_engines(cfg)
 
     @app.get("/api/samples", response_model=list[SampleDocument], tags=["Catalog"])
     async def list_samples() -> list[SampleDocument]:
         return SAMPLE_DOCUMENTS
 
+    # --- Custom Pronunciation Dictionary ---
+
+    @app.get("/api/pronunciations", response_model=list[PronunciationRule], tags=["Thai NLP"])
+    async def get_pronunciations() -> list[PronunciationRule]:
+        return await store.list_pronunciations()
+
+    @app.post(
+        "/api/pronunciations",
+        response_model=PronunciationRule,
+        status_code=status.HTTP_201_CREATED,
+        tags=["Thai NLP"],
+    )
+    async def create_pronunciation(payload: CreatePronunciationRequest) -> PronunciationRule:
+        return await store.upsert_pronunciation(
+            term=payload.term, reading=payload.reading, notes=payload.notes
+        )
+
+    @app.delete(
+        "/api/pronunciations/{rule_id}",
+        status_code=status.HTTP_204_NO_CONTENT,
+        tags=["Thai NLP"],
+    )
+    async def delete_pronunciation(rule_id: str) -> None:
+        if not await store.delete_pronunciation(rule_id):
+            raise HTTPException(status_code=404, detail="ไม่พบคำอ่านในพจนานุกรม")
+
     @app.post("/api/preprocess/preview", response_model=PreprocessResult, tags=["Thai NLP"])
     async def preview_preprocess(payload: PreprocessPreviewRequest) -> PreprocessResult:
+        merged = {**(await store.get_pronunciation_dict()), **payload.custom_pronunciations}
         return chunk_text_smart(
             payload.text,
             max_chunk_chars=payload.max_chunk_chars,
             strip_citations=payload.strip_citations,
+            custom_pronunciations=merged,
         )
+
+    # --- Podcast Jobs ---
 
     @app.post(
         "/api/jobs/text",
@@ -164,32 +255,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         config_json: str = Form(default="{}"),
     ) -> JobDetail:
         filename = (file.filename or "document.pdf").strip()
-        if not filename.lower().endswith(".pdf"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="รองรับเฉพาะไฟล์ .pdf เท่านั้น",
-            )
-
         raw_bytes = await file.read()
-        max_bytes = cfg.max_upload_mb * 1024 * 1024
-        if len(raw_bytes) > max_bytes:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail=f"ขนาดไฟล์เกินกำหนด ({cfg.max_upload_mb} MB)",
-            )
-        if not raw_bytes.startswith(b"%PDF"):
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="ไฟล์ที่อัปโหลดไม่ใช่ไฟล์ PDF ที่ถูกต้อง",
-            )
-
-        try:
-            gen_config = GenerationConfig.model_validate_json(config_json)
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Invalid config_json: {exc}",
-            ) from exc
+        _validate_pdf_bytes(filename, raw_bytes)
+        gen_config = _parse_config_json(config_json)
 
         job_id = uuid.uuid4().hex[:12]
         job_dir = cfg.jobs_dir / job_id
@@ -197,8 +265,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pdf_path = job_dir / "source.pdf"
         pdf_path.write_bytes(raw_bytes)
 
-        clean_stem = filename.rsplit(".", 1)[0]
-        title = (gen_config.title or clean_stem or "PDF Podcast").strip()[:140]
+        title = (gen_config.title or filename.rsplit(".", 1)[0] or "PDF Podcast").strip()[:140]
         job = await store.create_job(
             job_id=job_id,
             title=title,
@@ -221,6 +288,71 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return job
 
     @app.post(
+        "/api/jobs/multi-pdf",
+        response_model=JobDetail,
+        status_code=status.HTTP_202_ACCEPTED,
+        tags=["Podcast Jobs"],
+    )
+    async def create_multi_pdf_job(
+        files: list[UploadFile] = File(...),
+        config_json: str = Form(default="{}"),
+    ) -> JobDetail:
+        if len(files) < 2:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="โหมด Multi-PDF Synthesis ต้องอัปโหลดอย่างน้อย 2 ไฟล์",
+            )
+        if len(files) > cfg.max_multi_pdf_files:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"อัปโหลดได้สูงสุด {cfg.max_multi_pdf_files} ไฟล์ต่อตอน",
+            )
+
+        gen_config = _parse_config_json(config_json)
+        job_id = uuid.uuid4().hex[:12]
+        job_dir = cfg.jobs_dir / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+
+        saved_paths: list[tuple[str, Path]] = []
+        filenames: list[str] = []
+        for idx, upload in enumerate(files):
+            fname = (upload.filename or f"document_{idx + 1}.pdf").strip()
+            raw_bytes = await upload.read()
+            _validate_pdf_bytes(fname, raw_bytes)
+            dest = job_dir / f"source_{idx + 1}.pdf"
+            dest.write_bytes(raw_bytes)
+            saved_paths.append((fname, dest))
+            filenames.append(fname)
+
+        source_name = " + ".join(filenames)[:180]
+        title = (
+            gen_config.title
+            or f"เปรียบเทียบ {len(filenames)} เอกสาร: "
+            + " & ".join(f.rsplit(".", 1)[0] for f in filenames[:2])
+        ).strip()[:140]
+
+        job = await store.create_job(
+            job_id=job_id,
+            title=title,
+            source_name=source_name,
+            source_type="multi_pdf",
+            config_dict=gen_config.model_dump(),
+        )
+        JOBS_CREATED.labels(
+            source_type="multi_pdf",
+            mode=gen_config.mode.value,
+            llm_provider=gen_config.llm_provider.value,
+        ).inc()
+        await queue.enqueue_podcast(
+            job_id=job_id,
+            source_type="multi_pdf",
+            source_name=source_name,
+            config=gen_config,
+            pdf_paths=saved_paths,
+        )
+        return job
+
+    @app.post(
         "/api/jobs/{job_id}/resynthesize",
         response_model=JobDetail,
         status_code=status.HTTP_202_ACCEPTED,
@@ -233,9 +365,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         new_job_id = uuid.uuid4().hex[:12]
         new_title = (payload.title or f"{existing.title} (Edited)").strip()[:140]
-        cfg_copy = dict(existing.config)
-        cfg_copy["speaking_rate"] = payload.speaking_rate
-        cfg_copy["add_intro_outro"] = payload.add_intro_outro
+        cfg_copy = {
+            **existing.config,
+            "speaking_rate": payload.speaking_rate,
+            "add_intro_outro": payload.add_intro_outro,
+            **({"tts_engine": payload.tts_engine} if payload.tts_engine else {}),
+        }
 
         job = await store.create_job(
             job_id=new_job_id,
@@ -256,6 +391,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             turns=payload.turns,
             speaking_rate=payload.speaking_rate,
             add_intro_outro=payload.add_intro_outro,
+            tts_engine=payload.tts_engine,
+            custom_pronunciations=payload.custom_pronunciations,
         )
         return job
 
@@ -272,36 +409,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/api/jobs/{job_id}/events", tags=["Podcast Jobs"])
     async def stream_job_events(job_id: str) -> StreamingResponse:
-        job = await store.get_job(job_id)
-        if not job:
+        if not await store.get_job_progress(job_id):
             raise HTTPException(status_code=404, detail="ไม่พบงานพอดแคสต์ที่ระบุ")
 
         async def _event_stream() -> AsyncGenerator[str, None]:
             q = store.subscribe(job_id)
             try:
-                last_snapshot: tuple[str, int, str] | None = None
-                while True:
-                    current = await store.get_job(job_id)
-                    if not current:
-                        break
-                    snap = (current.status.value, current.progress, current.stage_message)
-                    if snap != last_snapshot:
-                        last_snapshot = snap
-                        event_data = {
-                            "job_id": current.id,
-                            "status": current.status.value,
-                            "progress": current.progress,
-                            "stage_message": current.stage_message,
-                            "error": current.error,
-                        }
-                        yield f"data: {json.dumps(event_data, ensure_ascii=False)}\n\n"
-                    if current.status in (JobStatus.COMPLETED, JobStatus.FAILED):
+                last_snap: tuple[str, int, str] | None = None
+                pending = await store.get_job_progress(job_id)
+                while pending is not None:
+                    snap = (pending["status"], pending["progress"], pending["stage_message"])
+                    if snap != last_snap:
+                        last_snap = snap
+                        yield f"data: {json.dumps(pending, ensure_ascii=False)}\n\n"
+                    if pending["status"] in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                         break
                     try:
-                        await asyncio.wait_for(q.get(), timeout=0.6)
+                        # Prefer direct in-process broadcast payload without re-querying SQLite
+                        pending = await asyncio.wait_for(q.get(), timeout=0.6)
                     except TimeoutError:
-                        # Periodic heartbeat/re-check for cross-process Redis worker updates
                         yield ": keepalive\n\n"
+                        pending = await store.get_job_progress(job_id)
             finally:
                 store.unsubscribe(job_id, q)
 
@@ -312,9 +440,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/jobs/{job_id}/audio", tags=["Podcast Jobs"])
-    async def get_job_audio(job_id: str, download: bool = False) -> FileResponse:
-        audio_path = await store.get_audio_path(job_id)
-        if not audio_path or not audio_path.exists():
+    async def get_job_audio(job_id: str, download: bool = False) -> Response:
+        ref = await store.get_audio_ref(job_id)
+        if not ref:
+            raise HTTPException(status_code=404, detail="ยังไม่มีไฟล์เสียงสำหรับงานนี้")
+
+        if ref.startswith("s3://"):
+            target_url = create_storage(cfg).build_public_url(job_id, ref)
+            return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
+
+        audio_path = Path(ref)
+        if not audio_path.exists():
             raise HTTPException(status_code=404, detail="ยังไม่มีไฟล์เสียงสำหรับงานนี้")
         headers = (
             {"Content-Disposition": f'attachment; filename="podcast-{job_id}.mp3"'}
@@ -328,8 +464,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         job_id: str,
         fmt: str = Query(default="md", alias="format", pattern="^(md|json)$"),
     ) -> FileResponse:
-        job_dir = cfg.jobs_dir / job_id
-        target = job_dir / (f"script.{fmt}")
+        target = cfg.jobs_dir / job_id / f"script.{fmt}"
         if not target.exists():
             raise HTTPException(status_code=404, detail="ยังไม่พบไฟล์สคริปต์สำหรับงานนี้")
         media = "text/markdown; charset=utf-8" if fmt == "md" else "application/json"
@@ -341,12 +476,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.delete("/api/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Podcast Jobs"])
     async def delete_job(job_id: str) -> None:
-        deleted = await store.delete_job(job_id)
-        if not deleted:
+        if not await store.delete_job(job_id):
             raise HTTPException(status_code=404, detail="ไม่พบงานพอดแคสต์ที่ระบุ")
         job_dir = cfg.jobs_dir / job_id
         if job_dir.exists():
             shutil.rmtree(job_dir, ignore_errors=True)
+
+    # --- Private Podcast RSS 2.0 Feed Export ---
+
+    @app.get("/api/rss/info", response_model=RssFeedInfo, tags=["Distribution"])
+    async def get_rss_info(request: Request) -> RssFeedInfo:
+        episodes = await store.list_completed_jobs(limit=50)
+        base = str(request.base_url).rstrip("/") or cfg.public_base_url.rstrip("/")
+        path = f"/api/rss/{cfg.rss_feed_token}.xml" if cfg.rss_feed_token else "/api/rss.xml"
+        return RssFeedInfo(
+            feed_url=f"{base}{path}",
+            private_token_enabled=bool(cfg.rss_feed_token),
+            episode_count=len(episodes),
+        )
+
+    @app.get("/api/rss.xml", tags=["Distribution"])
+    async def get_rss_feed(request: Request, token: str | None = None) -> Response:
+        return await _render_rss_feed(request, "/api/rss.xml", token)
+
+    @app.get("/api/rss/{feed_token}.xml", tags=["Distribution"])
+    async def get_private_rss_feed(feed_token: str, request: Request) -> Response:
+        return await _render_rss_feed(request, f"/api/rss/{feed_token}.xml", feed_token)
 
     return app
 

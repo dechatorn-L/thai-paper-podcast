@@ -20,18 +20,30 @@ class Settings(BaseSettings):
     port: int = 8000
     data_dir: Path = Path("./data")
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
+    public_base_url: str = "http://localhost:8000"
+
+    # Database (SQLite local default; optional PostgreSQL DSN for cloud deployments)
+    database_url: str = ""
 
     # Queue settings
     queue_backend: Literal["local", "redis"] = "local"
     redis_url: str = "redis://localhost:6379/0"
     local_worker_concurrency: int = 2
 
-    # TTS settings
-    tts_engine: Literal["edge", "mock"] = "edge"
+    # TTS settings (Edge Neural, Local VoiceStudio / VoxCPM2 GPU, or Offline Mock)
+    tts_engine: Literal["edge", "voicestudio", "mock"] = "edge"
     tts_concurrency: int = 3
     default_host_a_voice: str = "th-TH-PremwadeeNeural"
     default_host_b_voice: str = "th-TH-NiwatNeural"
     max_chunk_chars: int = Field(default=180, ge=60, le=400)
+
+    # Local VoiceStudio (openbmb/VoxCPM2 Apache-2.0 Thai 48kHz GPU TTS)
+    voicestudio_url: str = "http://localhost:3900"
+    voicestudio_engine: str = "voxcpm2"
+    voicestudio_cli_fallback: bool = True
+    voicestudio_host_a_voice: str = "Taokon TK"
+    voicestudio_host_b_voice: str = "Demo Voice"
+    voicestudio_timeout_sec: float = 420.0
 
     # LLM settings
     llm_provider: Literal["local_extractive", "gemini", "openai_compatible"] = "local_extractive"
@@ -41,8 +53,21 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_model: str = "gpt-4o-mini"
 
+    # Object Storage settings (local disk default; S3 / MinIO / Cloudflare R2 / GCS S3-interop)
+    storage_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str = ""
+    s3_bucket: str = "podthai-audio"
+    s3_region: str = "auto"
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_public_base_url: str = ""
+
+    # Private Podcast RSS Feed
+    rss_feed_token: str = ""
+
     # Limits
     max_upload_mb: int = 20
+    max_multi_pdf_files: int = 5
     max_input_chars: int = 120_000
 
     @property

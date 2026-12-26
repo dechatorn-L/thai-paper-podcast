@@ -1,56 +1,45 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Activity,
-  AudioLines,
-  BookOpen,
-  ChevronDown,
-  ChevronUp,
-  FileUp,
+  AudioWaveform,
   Headphones,
-  KeyRound,
   Library,
-  Mic,
-  Radio,
-  SlidersHorizontal,
-  Sparkles,
+  Plus,
   SplitSquareHorizontal,
-  Upload,
-  Users,
 } from "lucide-react";
 import {
+  createMultiPdfJob,
   createPdfJob,
   createTextJob,
   deleteJob,
   fetchHealth,
   fetchJob,
   fetchJobs,
+  fetchRssInfo,
   fetchSamples,
-  fetchVoices,
+  fetchTtsEngines,
   resynthesizeJob,
-  subscribeJobEvents,
 } from "./api";
 import { LibraryPanel } from "./components/LibraryPanel";
-import { MetricsPanel } from "./components/MetricsPanel";
-import { PipelineStepper } from "./components/PipelineStepper";
-import { PodcastPlayer } from "./components/PodcastPlayer";
+import { ListeningStage } from "./components/ListeningStage";
 import { PreprocessInspector } from "./components/PreprocessInspector";
-import { TranscriptView } from "./components/TranscriptView";
+import { StudioComposer } from "./components/StudioComposer";
+import { useJobMonitor } from "./hooks/useJobMonitor";
+import { LangProvider, useLang } from "./i18n";
 import type {
   GenerationConfig,
   HealthInfo,
   JobDetail,
+  JobStatus,
   JobSummary,
-  LLMProvider,
-  PodcastLength,
-  PodcastMode,
-  PodcastStyle,
+  RssFeedInfo,
   SampleDocument,
   ScriptTurn,
-  VoiceOption,
+  TTSEngine,
+  TTSEngineStatus,
 } from "./types";
+import { formatTime } from "./utils";
 
 type MainTab = "studio" | "inspector" | "library";
-type ResultTab = "transcript" | "chunks" | "metrics";
 
 const DEFAULT_CONFIG: GenerationConfig = {
   mode: "duo",
@@ -60,131 +49,132 @@ const DEFAULT_CONFIG: GenerationConfig = {
   host_b_name: "น้องต้น",
   host_a_voice: "th-TH-PremwadeeNeural",
   host_b_voice: "th-TH-NiwatNeural",
+  tts_engine: "edge",
   speaking_rate: 1.0,
   max_chunk_chars: 180,
   add_intro_outro: true,
   strip_citations: true,
+  active_recall: false,
+  enable_ocr_fallback: true,
   llm_provider: "local_extractive",
 };
 
-export default function App() {
-  const [mainTab, setMainTab] = useState<MainTab>("studio");
-  const [resultTab, setResultTab] = useState<ResultTab>("transcript");
+const FALLBACK_VOICES = [
+  { id: "th-TH-PremwadeeNeural", label: "เปรมวดี (หญิง)" },
+  { id: "th-TH-NiwatNeural", label: "นิวัฒน์ (ชาย)" },
+];
 
-  // Catalog & server status
+function statusDotClass(status: JobStatus): string {
+  if (status === "completed") return "bg-[var(--host-a)]";
+  if (status === "failed") return "bg-rose-600";
+  return "bg-[var(--accent)] animate-pulse";
+}
+
+function LangToggle() {
+  const { lang, setLang } = useLang();
+  return (
+    <div
+      role="group"
+      aria-label="Language"
+      className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-canvas)] p-0.5 text-xs font-semibold"
+    >
+      {(["th", "en"] as const).map((code) => (
+        <button
+          key={code}
+          type="button"
+          aria-pressed={lang === code}
+          onClick={() => setLang(code)}
+          className={`rounded-md px-2 py-1 uppercase transition ${
+            lang === code
+              ? "bg-[var(--bg-deck)] text-white"
+              : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+          }`}
+        >
+          {code}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function StudioAppShell() {
+  const { tr } = useLang();
+  const [mainTab, setMainTab] = useState<MainTab>("studio");
+
   const [health, setHealth] = useState<HealthInfo | null>(null);
-  const [voices, setVoices] = useState<VoiceOption[]>([]);
+  const [ttsEngines, setTtsEngines] = useState<TTSEngineStatus[]>([]);
   const [samples, setSamples] = useState<SampleDocument[]>([]);
   const [jobs, setJobs] = useState<JobSummary[]>([]);
+  const [rssInfo, setRssInfo] = useState<RssFeedInfo | null>(null);
 
-  // Source input state
   const [inputMode, setInputMode] = useState<"text" | "pdf">("text");
   const [sourceText, setSourceText] = useState("");
   const [sourceName, setSourceName] = useState("My Study Notes");
-  const [pdfFile, setPdfFile] = useState<File | null>(null);
-  const [isDragging, setIsDragging] = useState(false);
-
-  // Generation settings
+  const [pdfFiles, setPdfFiles] = useState<File[]>([]);
   const [config, setConfig] = useState<GenerationConfig>(DEFAULT_CONFIG);
-  const [showAdvanced, setShowAdvanced] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Active job & synchronized audio state
   const [activeJob, setActiveJob] = useState<JobDetail | null>(null);
-  const [currentTime, setCurrentTime] = useState(0);
-  const [seekRequest, setSeekRequest] = useState<{ sec: number; nonce: number } | null>(null);
   const [resynthesizing, setResynthesizing] = useState(false);
-
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const unsubRef = useRef<(() => void) | null>(null);
 
   const refreshJobs = useCallback(async () => {
     try {
-      const list = await fetchJobs(25);
+      const [list, rss] = await Promise.all([fetchJobs(25), fetchRssInfo().catch(() => null)]);
       setJobs(list);
+      if (rss) setRssInfo(rss);
     } catch {
       // ignore transient error
     }
   }, []);
 
+  const attachJobMonitor = useJobMonitor(setActiveJob, () => void refreshJobs());
+
   useEffect(() => {
-    void Promise.allSettled([fetchHealth(), fetchVoices(), fetchSamples(), fetchJobs(25)]).then(
-      ([h, v, s, j]) => {
-        if (h.status === "fulfilled") setHealth(h.value);
-        if (v.status === "fulfilled") setVoices(v.value);
-        if (s.status === "fulfilled") setSamples(s.value);
-        if (j.status === "fulfilled") setJobs(j.value);
-      },
-    );
+    void Promise.allSettled([
+      fetchHealth(),
+      fetchTtsEngines(),
+      fetchSamples(),
+      fetchJobs(25),
+      fetchRssInfo(),
+    ]).then(([h, eng, s, j, r]) => {
+      if (h.status === "fulfilled") setHealth(h.value);
+      if (eng.status === "fulfilled") setTtsEngines(eng.value);
+      if (s.status === "fulfilled") setSamples(s.value);
+      if (j.status === "fulfilled") setJobs(j.value);
+      if (r.status === "fulfilled") setRssInfo(r.value);
+    });
   }, []);
 
-  const attachJobMonitor = useCallback(
-    (jobId: string) => {
-      unsubRef.current?.();
-      let pollTimer: number | null = null;
-
-      const syncFull = async () => {
-        try {
-          const detail = await fetchJob(jobId);
-          setActiveJob(detail);
-          if (detail.status === "completed" || detail.status === "failed") {
-            if (pollTimer) window.clearInterval(pollTimer);
-            void refreshJobs();
-          }
-        } catch {
-          // ignore
-        }
-      };
-
-      const startFallbackPolling = () => {
-        if (pollTimer) return;
-        pollTimer = window.setInterval(() => {
-          void syncFull();
-        }, 900);
-      };
-
-      let closeSse: (() => void) | null = null;
-      if (typeof EventSource !== "undefined") {
-        closeSse = subscribeJobEvents(
-          jobId,
-          (evt) => {
-            setActiveJob((prev) =>
-              prev && prev.id === evt.job_id
-                ? {
-                    ...prev,
-                    status: evt.status,
-                    progress: evt.progress,
-                    stage_message: evt.stage_message,
-                    error: evt.error,
-                  }
-                : prev,
-            );
-            if (evt.status === "completed" || evt.status === "failed") {
-              void syncFull();
-            }
-          },
-          () => {
-            startFallbackPolling();
-          },
-        );
-      } else {
-        startFallbackPolling();
+  const handleAddPdfFiles = (incoming: FileList | File[]) => {
+    const arr = Array.from(incoming).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
+    if (arr.length === 0) {
+      setFormError(tr("รองรับเฉพาะไฟล์ .pdf เท่านั้น", "Only .pdf files are supported."));
+      return;
+    }
+    setPdfFiles((prev) => {
+      const merged = [...prev];
+      for (const f of arr) {
+        if (!merged.some((e) => e.name === f.name && e.size === f.size)) merged.push(f);
       }
+      return merged.slice(0, 5);
+    });
+    setConfig((prev) => {
+      if (prev.title?.trim()) return prev;
+      return { ...prev, title: arr[0].name.replace(/\.pdf$/i, "") };
+    });
+    setFormError(null);
+  };
 
-      unsubRef.current = () => {
-        closeSse?.();
-        if (pollTimer) window.clearInterval(pollTimer);
-      };
-    },
-    [refreshJobs],
-  );
-
-  useEffect(() => {
-    return () => {
-      unsubRef.current?.();
-    };
-  }, []);
+  const handleSelectTtsEngine = (engineId: TTSEngine) => {
+    const engineVoices = ttsEngines.find((e) => e.id === engineId)?.voices ?? [];
+    setConfig((prev) => ({
+      ...prev,
+      tts_engine: engineId,
+      host_a_voice: engineVoices[0]?.id ?? prev.host_a_voice,
+      host_b_voice: engineVoices[1]?.id ?? engineVoices[0]?.id ?? prev.host_b_voice,
+    }));
+  };
 
   const handleLoadSample = (sample: SampleDocument) => {
     setInputMode("text");
@@ -194,34 +184,58 @@ export default function App() {
     setFormError(null);
   };
 
+  const handleStartNewEpisode = () => {
+    setActiveJob(null);
+    setFormError(null);
+    setMainTab("studio");
+  };
+
   const handleSubmit = async (overrideText?: string, overrideName?: string) => {
     setFormError(null);
     setSubmitting(true);
-    setCurrentTime(0);
-    setSeekRequest(null);
-
     try {
+      const customTitle = config.title?.trim();
+      const effectiveConfig: GenerationConfig = {
+        ...config,
+        title: customTitle || overrideName || undefined,
+      };
       let created: JobDetail;
       if (inputMode === "pdf" && !overrideText) {
-        if (!pdfFile) {
-          throw new Error("กรุณาเลือกไฟล์ PDF ที่ต้องการแปลงเป็นพอดแคสต์");
+        if (pdfFiles.length === 0) {
+          throw new Error(
+            tr("กรุณาเลือกไฟล์ PDF อย่างน้อย 1 ไฟล์", "Please choose at least one PDF file."),
+          );
         }
-        created = await createPdfJob(pdfFile, config);
+        created =
+          pdfFiles.length === 1
+            ? await createPdfJob(pdfFiles[0], effectiveConfig)
+            : await createMultiPdfJob(pdfFiles, effectiveConfig);
       } else {
         const textToSend = (overrideText ?? sourceText).trim();
         if (textToSend.length < 20) {
-          throw new Error("กรุณาวางข้อความอย่างน้อย 20 ตัวอักษร หรือกดโหลดตัวอย่างด้านบน");
+          throw new Error(
+            tr(
+              "กรุณาวางข้อความอย่างน้อย 20 ตัวอักษร หรือเลือกตัวอย่างด้านล่าง",
+              "Please enter at least 20 characters or pick a sample below.",
+            ),
+          );
         }
-        created = await createTextJob(textToSend, overrideName ?? sourceName, config);
+        created = await createTextJob(
+          textToSend,
+          customTitle || overrideName || sourceName,
+          effectiveConfig,
+        );
       }
-
       setActiveJob(created);
-      setResultTab("transcript");
       setMainTab("studio");
       void refreshJobs();
       attachJobMonitor(created.id);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "ไม่สามารถสร้างงานพอดแคสต์ได้");
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : tr("ไม่สามารถสร้างพอดแคสต์ได้", "Could not create podcast job."),
+      );
     } finally {
       setSubmitting(false);
     }
@@ -238,24 +252,23 @@ export default function App() {
     try {
       const detail = await fetchJob(jobId);
       setActiveJob(detail);
-      setCurrentTime(0);
-      setSeekRequest(null);
-      setResultTab("transcript");
       setMainTab("studio");
       if (detail.status !== "completed" && detail.status !== "failed") {
         attachJobMonitor(detail.id);
       }
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "โหลดข้อมูลตอนไม่สำเร็จ");
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : tr("โหลดข้อมูลตอนไม่สำเร็จ", "Could not load episode."),
+      );
     }
   };
 
   const handleDeleteLibraryJob = async (jobId: string) => {
     try {
       await deleteJob(jobId);
-      if (activeJob?.id === jobId) {
-        setActiveJob(null);
-      }
+      if (activeJob?.id === jobId) setActiveJob(null);
       void refreshJobs();
     } catch {
       // ignore
@@ -272,740 +285,326 @@ export default function App() {
         editedTurns,
         config.speaking_rate,
         config.add_intro_outro,
+        config.tts_engine,
       );
       setActiveJob(created);
-      setCurrentTime(0);
       void refreshJobs();
       attachJobMonitor(created.id);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : "สังเคราะห์เสียงใหม่ไม่สำเร็จ");
+      setFormError(
+        err instanceof Error
+          ? err.message
+          : tr("สังเคราะห์เสียงใหม่ไม่สำเร็จ", "Could not re-synthesize audio."),
+      );
     } finally {
       setResynthesizing(false);
     }
   };
 
-  const handleSeekTo = useCallback((sec: number) => {
-    setSeekRequest({ sec, nonce: Date.now() + Math.random() });
-  }, []);
+  const statusLabel = (status: JobStatus, durationSec: number | null) => {
+    if (status === "completed") return formatTime(durationSec);
+    if (status === "failed") return tr("ผิดพลาด", "Failed");
+    return tr("กำลังสร้าง...", "Running...");
+  };
 
   const isRunning =
-    activeJob !== null &&
-    activeJob.status !== "completed" &&
-    activeJob.status !== "failed";
+    activeJob !== null && activeJob.status !== "completed" && activeJob.status !== "failed";
+  const selectedEngine = config.tts_engine ?? "edge";
+  const matchedVoices = ttsEngines.find((e) => e.id === selectedEngine)?.voices;
+  const activeVoices = matchedVoices?.length ? matchedVoices : FALLBACK_VOICES;
+
+  const navItems: {
+    id: MainTab;
+    label: string;
+    mobileLabel: string;
+    icon: React.ReactNode;
+    badge?: number;
+  }[] = [
+    {
+      id: "studio",
+      label: "Podcast Studio",
+      mobileLabel: "Studio",
+      icon: <Headphones className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: "inspector",
+      label: tr("Thai NLP & พจนานุกรม", "Pronunciation & NLP"),
+      mobileLabel: tr("คำอ่าน", "Pronounce"),
+      icon: <SplitSquareHorizontal className="h-4 w-4" aria-hidden="true" />,
+    },
+    {
+      id: "library",
+      label: tr("คลัง & RSS Feed", "Library & RSS"),
+      mobileLabel: tr(`คลัง (${jobs.length})`, `Library (${jobs.length})`),
+      icon: <Library className="h-4 w-4" aria-hidden="true" />,
+      badge: jobs.length || undefined,
+    },
+  ];
 
   return (
-    <div className="min-h-screen pb-14 text-zinc-100">
-      {/* Studio Top Navigation Bar */}
-      <header className="sticky top-0 z-30 border-b border-zinc-800/80 bg-[#0C0D10]/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-amber-400 to-orange-500 text-zinc-950 shadow-lg shadow-amber-500/20">
-              <Radio className="h-5 w-5" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-base font-bold tracking-tight text-zinc-50">
-                  PodThai Studio
-                </h1>
-                <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-amber-300">
-                  v{health?.version ?? "0.1.0"}
-                </span>
-              </div>
-              <p className="text-[11px] text-zinc-400">
-                Thai Study &amp; Paper-to-Podcast Generator
-              </p>
-            </div>
+    <div className="min-h-screen bg-[var(--bg-canvas)] text-[var(--ink-primary)] lg:flex">
+      {/* LEFT SIDEBAR RAIL (Desktop) */}
+      <aside className="hidden w-[252px] shrink-0 flex-col justify-between border-r border-[var(--border-hairline)] bg-[var(--bg-sidebar)] px-3.5 py-5 lg:flex">
+        <div className="space-y-5">
+          {/* Brand */}
+          <div className="flex items-center gap-2.5 px-2">
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[var(--bg-deck)] text-[var(--accent-bright)]">
+              <AudioWaveform className="h-4 w-4" aria-hidden="true" />
+            </span>
+            <h1 className="text-[17px] font-bold tracking-[-0.015em] text-[var(--ink-primary)]">
+              PodThai Studio
+            </h1>
           </div>
 
-          {/* Primary Navigation */}
-          <nav className="flex items-center gap-1 rounded-xl border border-zinc-800 bg-[#14161D] p-1">
-            <NavTabButton
-              active={mainTab === "studio"}
-              onClick={() => setMainTab("studio")}
-              icon={<Headphones className="h-3.5 w-3.5" />}
-              label="Podcast Studio"
-            />
-            <NavTabButton
-              active={mainTab === "inspector"}
-              onClick={() => setMainTab("inspector")}
-              icon={<SplitSquareHorizontal className="h-3.5 w-3.5" />}
-              label="Thai NLP Inspector"
-            />
-            <NavTabButton
-              active={mainTab === "library"}
-              onClick={() => setMainTab("library")}
-              icon={<Library className="h-3.5 w-3.5" />}
-              label="คลังพอดแคสต์"
-              badge={jobs.length > 0 ? jobs.length : undefined}
-            />
+          {/* Primary Create Button */}
+          <button
+            type="button"
+            onClick={handleStartNewEpisode}
+            className={`flex w-full items-center justify-center gap-2 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+              mainTab === "studio" && !activeJob
+                ? "bg-[var(--accent)] text-white"
+                : "border border-[var(--border-strong)] bg-[var(--bg-surface)] text-[var(--ink-primary)] hover:border-[var(--ink-primary)]"
+            }`}
+          >
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            {tr("สร้างตอนใหม่", "New Episode")}
+          </button>
+
+          {/* Navigation */}
+          <nav aria-label={tr("เมนูหลัก", "Main navigation")} className="space-y-1">
+            {navItems.map((item) => {
+              const active = mainTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setMainTab(item.id)}
+                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+                    active
+                      ? "bg-[var(--bg-deck)] text-white"
+                      : "text-[var(--ink-secondary)] hover:bg-[#E5DFD5] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </span>
+                  {item.badge != null && (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs tabular-nums ${
+                        active
+                          ? "bg-white/20 text-white"
+                          : "bg-[#E2DBD0] text-[var(--ink-secondary)]"
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
-          {/* Backend Health Indicator */}
-          <div className="hidden items-center gap-2 rounded-full border border-zinc-800 bg-[#14161D] px-3 py-1.5 font-mono text-[11px] lg:flex">
-            <span
-              className={`h-2 w-2 rounded-full ${
-                health?.status === "ok" && health.ffmpeg
-                  ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]"
-                  : "bg-amber-400"
-              }`}
-            />
-            <span className="text-zinc-300">
-              {health
-                ? `FFmpeg ${health.ffmpeg ? "OK" : "Missing"} · ${health.queue_backend.toUpperCase()} · ${health.tts_engine.toUpperCase()}`
-                : "กำลังเชื่อมต่อ API..."}
-            </span>
-          </div>
-        </div>
-      </header>
-
-      <main className="mx-auto max-w-7xl px-4 pt-6 sm:px-6">
-        {mainTab === "inspector" && (
-          <PreprocessInspector initialText={sourceText || undefined} />
-        )}
-
-        {mainTab === "library" && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-lg font-semibold text-zinc-100">คลังพอดแคสต์ที่สร้างไว้</h2>
-                <p className="text-xs text-zinc-400">
-                  จัดเก็บประวัติและไฟล์เสียง .mp3 พร้อมสคริปต์ซิงก์เวลา สามารถเปิดฟังซ้ำหรือดาวน์โหลดได้ตลอด
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMainTab("studio")}
-                className="rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-zinc-950 hover:bg-amber-400"
-              >
-                + สร้างตอนใหม่
-              </button>
-            </div>
-            <LibraryPanel
-              jobs={jobs}
-              activeJobId={activeJob?.id ?? null}
-              onSelectJob={(id) => void handleSelectLibraryJob(id)}
-              onDeleteJob={(id) => void handleDeleteLibraryJob(id)}
-            />
-          </div>
-        )}
-
-        {mainTab === "studio" && (
-          <div className="grid gap-6 lg:grid-cols-12">
-            {/* LEFT COLUMN: Source & Generation Controls (5 cols) */}
-            <section className="space-y-4 lg:col-span-5">
-              {/* Source Input Card */}
-              <div className="rounded-2xl border border-zinc-800 bg-[#14161D] p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                    <BookOpen className="h-4 w-4 text-amber-400" />
-                    1. เอกสารต้นฉบับ (PDF หรือ ข้อความ)
-                  </h2>
-
-                  <div className="flex rounded-lg border border-zinc-800 bg-[#0D0F14] p-0.5 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setInputMode("text")}
-                      className={`rounded-md px-2.5 py-1 transition ${
-                        inputMode === "text"
-                          ? "bg-amber-500 font-semibold text-zinc-950"
-                          : "text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      วางข้อความ
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInputMode("pdf")}
-                      className={`rounded-md px-2.5 py-1 transition ${
-                        inputMode === "pdf"
-                          ? "bg-amber-500 font-semibold text-zinc-950"
-                          : "text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      อัปโหลด PDF
-                    </button>
-                  </div>
-                </div>
-
-                {inputMode === "pdf" ? (
-                  <div className="mt-4">
-                    <div
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        setIsDragging(true);
-                      }}
-                      onDragLeave={() => setIsDragging(false)}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        setIsDragging(false);
-                        const dropped = e.dataTransfer.files?.[0];
-                        if (dropped) setPdfFile(dropped);
-                      }}
-                      onClick={() => fileInputRef.current?.click()}
-                      className={`flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed p-7 text-center transition ${
-                        isDragging
-                          ? "border-amber-400 bg-amber-500/10"
-                          : pdfFile
-                            ? "border-emerald-500/50 bg-emerald-500/5"
-                            : "border-zinc-700 bg-[#0D0F14] hover:border-zinc-600"
-                      }`}
-                    >
-                      <input
-                        ref={fileInputRef}
-                        type="file"
-                        accept=".pdf,application/pdf"
-                        className="hidden"
-                        onChange={(e) => setPdfFile(e.target.files?.[0] ?? null)}
-                      />
-                      {pdfFile ? (
-                        <>
-                          <FileUp className="h-8 w-8 text-emerald-400" />
-                          <p className="mt-2 text-sm font-medium text-emerald-200">
-                            {pdfFile.name}
-                          </p>
-                          <p className="mt-0.5 font-mono text-xs text-zinc-400">
-                            {(pdfFile.size / (1024 * 1024)).toFixed(2)} MB · คลิกเพื่อเปลี่ยนไฟล์
-                          </p>
-                        </>
-                      ) : (
-                        <>
-                          <Upload className="h-8 w-8 text-zinc-500" />
-                          <p className="mt-2 text-sm font-medium text-zinc-200">
-                            ลากไฟล์ PDF สไลด์เรียนหรือเปเปอร์มาวางที่นี่
-                          </p>
-                          <p className="mt-0.5 text-xs text-zinc-500">
-                            รองรับ PDF ภาษาไทย/อังกฤษ สูงสุด 20 MB (ตัด Header/เลขหน้าซ้ำอัตโนมัติ)
-                          </p>
-                        </>
-                      )}
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mt-3 space-y-2.5">
-                    {samples.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-[11px] text-zinc-400">โหลดตัวอย่าง:</span>
-                        {samples.map((sample) => (
-                          <button
-                            key={sample.id}
-                            type="button"
-                            onClick={() => handleLoadSample(sample)}
-                            className="rounded-lg border border-zinc-700/80 bg-zinc-800/60 px-2 py-1 text-[11px] text-amber-200 transition hover:border-amber-400/50 hover:bg-amber-500/10"
-                          >
-                            {sample.category}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-
-                    <textarea
-                      value={sourceText}
-                      onChange={(e) => setSourceText(e.target.value)}
-                      rows={6}
-                      placeholder="วางบทคัดย่อเปเปอร์ สไลด์เรียน หรือโน้ตภาษาไทยปนอังกฤษที่มีตัวเลข สูตร และวงเล็บได้เลย..."
-                      className="w-full rounded-xl border border-zinc-700/80 bg-[#0D0F14] p-3 text-sm leading-relaxed text-zinc-100 placeholder:text-zinc-500 focus:border-amber-400 focus:outline-none"
-                    />
-                    <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                      <input
-                        type="text"
-                        value={sourceName}
-                        onChange={(e) => setSourceName(e.target.value)}
-                        placeholder="ชื่อเรื่อง / แหล่งที่มา"
-                        className="w-2/3 rounded-lg border border-zinc-800 bg-[#0D0F14] px-2.5 py-1 text-xs text-zinc-300 focus:border-amber-400/70 focus:outline-none"
-                      />
-                      <span className="font-mono">{sourceText.length.toLocaleString()} chars</span>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* Podcast Format & Style Controls */}
-              <div className="rounded-2xl border border-zinc-800 bg-[#14161D] p-5 space-y-4">
-                <h2 className="flex items-center gap-2 text-sm font-semibold text-zinc-100">
-                  <SlidersHorizontal className="h-4 w-4 text-amber-400" />
-                  2. รูปแบบพอดแคสต์และเสียงภาษาไทย
-                </h2>
-
-                {/* Mode: Duo vs Solo */}
-                <div className="grid grid-cols-2 gap-2">
-                  {(
-                    [
-                      {
-                        id: "duo" as PodcastMode,
-                        title: "คุย 2 คน (2-Host)",
-                        desc: "พี่มิน & น้องต้น สลับถาม-ตอบ",
-                        icon: <Users className="h-4 w-4" />,
-                      },
-                      {
-                        id: "solo" as PodcastMode,
-                        title: "เล่าคนเดียว (Solo)",
-                        desc: "บรรยายสรุปกระชับทีละประเด็น",
-                        icon: <Mic className="h-4 w-4" />,
-                      },
-                    ] as const
-                  ).map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setConfig((c) => ({ ...c, mode: item.id }))}
-                      className={`rounded-xl border p-3 text-left transition ${
-                        config.mode === item.id
-                          ? "border-amber-400/70 bg-amber-500/10 text-amber-100"
-                          : "border-zinc-800 bg-[#0D0F14] text-zinc-300 hover:border-zinc-700"
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 text-xs font-semibold">
-                        <span className={config.mode === item.id ? "text-amber-400" : "text-zinc-500"}>
-                          {item.icon}
-                        </span>
-                        {item.title}
-                      </div>
-                      <p className="mt-1 text-[11px] text-zinc-400">{item.desc}</p>
-                    </button>
-                  ))}
-                </div>
-
-                {/* Style & Length */}
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                      สไตล์การเล่า
-                    </label>
-                    <select
-                      value={config.style}
-                      onChange={(e) =>
-                        setConfig((c) => ({ ...c, style: e.target.value as PodcastStyle }))
-                      }
-                      className="w-full rounded-xl border border-zinc-700/80 bg-[#0D0F14] px-3 py-2 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
-                    >
-                      <option value="conversational">สนทนาฟังเพลิน (Conversational)</option>
-                      <option value="academic">วิชาการกระชับ (Academic)</option>
-                      <option value="exam_prep">ติวสรุปจุดออกสอบ (Exam Prep)</option>
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 block text-[11px] font-medium text-zinc-400">
-                      ความยาวตอน
-                    </label>
-                    <select
-                      value={config.length}
-                      onChange={(e) =>
-                        setConfig((c) => ({ ...c, length: e.target.value as PodcastLength }))
-                      }
-                      className="w-full rounded-xl border border-zinc-700/80 bg-[#0D0F14] px-3 py-2 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
-                    >
-                      <option value="quick">สั้นกระชับ (~1 นาที)</option>
-                      <option value="standard">มาตรฐาน (~2-3 นาที)</option>
-                      <option value="deep">เจาะลึก (~4-5 นาที)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* LLM Script Engine Selector */}
-                <div>
-                  <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-zinc-400">
-                    <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                    ตัวสร้างสคริปต์ (Script Engine)
-                  </label>
-                  <select
-                    value={config.llm_provider}
-                    onChange={(e) =>
-                      setConfig((c) => ({ ...c, llm_provider: e.target.value as LLMProvider }))
-                    }
-                    className="w-full rounded-xl border border-zinc-700/80 bg-[#0D0F14] px-3 py-2 text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
-                  >
-                    <option value="local_extractive">
-                      Smart Local Extractive (ฟรี · ใช้ได้ทันทีไม่ต้องมี API Key)
-                    </option>
-                    <option value="gemini">Google Gemini API (BYOK · สคริปต์คุยเป็นธรรมชาติสูงสุด)</option>
-                    <option value="openai_compatible">
-                      OpenAI / Ollama / Groq Compatible (BYOK)
-                    </option>
-                  </select>
-
-                  {config.llm_provider !== "local_extractive" && (
-                    <div className="mt-2.5 space-y-2 rounded-xl border border-amber-500/20 bg-amber-500/[0.04] p-3">
-                      <div className="flex items-center gap-1.5 text-[11px] text-amber-200">
-                        <KeyRound className="h-3.5 w-3.5" />
-                        <span>BYOK API Key (ส่งใช้ชั่วคราวต่อคำขอ ไม่บันทึกลงฐานข้อมูล)</span>
-                      </div>
-                      <input
-                        type="password"
-                        value={config.llm_api_key ?? ""}
-                        onChange={(e) =>
-                          setConfig((c) => ({ ...c, llm_api_key: e.target.value }))
-                        }
-                        placeholder={
-                          config.llm_provider === "gemini"
-                            ? "AIza... (หรือเว้นว่างหากตั้งค่าใน .env แล้ว)"
-                            : "sk-... หรือ API key ของ provider"
-                        }
-                        className="w-full rounded-lg border border-zinc-700 bg-[#0D0F14] px-2.5 py-1.5 font-mono text-xs text-zinc-100 focus:border-amber-400 focus:outline-none"
-                      />
-                      <div className="grid grid-cols-2 gap-2">
-                        <input
-                          type="text"
-                          value={config.llm_model ?? ""}
-                          onChange={(e) =>
-                            setConfig((c) => ({ ...c, llm_model: e.target.value || undefined }))
-                          }
-                          placeholder={
-                            config.llm_provider === "gemini" ? "gemini-2.5-flash" : "gpt-4o-mini"
-                          }
-                          className="rounded-lg border border-zinc-700 bg-[#0D0F14] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-amber-400 focus:outline-none"
-                        />
-                        {config.llm_provider === "openai_compatible" && (
-                          <input
-                            type="text"
-                            value={config.llm_base_url ?? ""}
-                            onChange={(e) =>
-                              setConfig((c) => ({
-                                ...c,
-                                llm_base_url: e.target.value || undefined,
-                              }))
-                            }
-                            placeholder="https://api.openai.com/v1"
-                            className="rounded-lg border border-zinc-700 bg-[#0D0F14] px-2.5 py-1.5 font-mono text-xs text-zinc-200 focus:border-amber-400 focus:outline-none"
-                          />
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {/* Collapsible Voice & Preprocessing Options */}
-                <div className="border-t border-zinc-800/90 pt-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAdvanced((v) => !v)}
-                    className="flex w-full items-center justify-between text-xs text-zinc-400 hover:text-zinc-200"
-                  >
-                    <span>ตั้งค่าเสียงพิธีกร ความเร็วพูด และขนาด Chunk</span>
-                    {showAdvanced ? (
-                      <ChevronUp className="h-4 w-4" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4" />
-                    )}
-                  </button>
-
-                  {showAdvanced && (
-                    <div className="mt-3 space-y-3">
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="mb-1 block text-[11px] text-zinc-400">เสียง Host A</label>
-                          <select
-                            value={config.host_a_voice}
-                            onChange={(e) =>
-                              setConfig((c) => ({ ...c, host_a_voice: e.target.value }))
-                            }
-                            className="w-full rounded-lg border border-zinc-700 bg-[#0D0F14] px-2.5 py-1.5 text-xs text-zinc-200"
-                          >
-                            {(voices.length > 0
-                              ? voices
-                              : [
-                                  { id: "th-TH-PremwadeeNeural", label: "เปรมวดี (หญิง)" },
-                                  { id: "th-TH-NiwatNeural", label: "นิวัฒน์ (ชาย)" },
-                                ]
-                            ).map((v) => (
-                              <option key={v.id} value={v.id}>
-                                {v.label}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        {config.mode === "duo" && (
-                          <div>
-                            <label className="mb-1 block text-[11px] text-zinc-400">
-                              เสียง Host B
-                            </label>
-                            <select
-                              value={config.host_b_voice}
-                              onChange={(e) =>
-                                setConfig((c) => ({ ...c, host_b_voice: e.target.value }))
-                              }
-                              className="w-full rounded-lg border border-zinc-700 bg-[#0D0F14] px-2.5 py-1.5 text-xs text-zinc-200"
-                            >
-                              {(voices.length > 0
-                                ? voices
-                                : [
-                                    { id: "th-TH-NiwatNeural", label: "นิวัฒน์ (ชาย)" },
-                                    { id: "th-TH-PremwadeeNeural", label: "เปรมวดี (หญิง)" },
-                                  ]
-                              ).map((v) => (
-                                <option key={v.id} value={v.id}>
-                                  {v.label}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        )}
-                      </div>
-
-                      <div>
-                        <div className="flex justify-between text-[11px] text-zinc-400">
-                          <span>ความเร็วเสียงพูด (TTS Rate)</span>
-                          <span className="font-mono text-amber-300">
-                            {config.speaking_rate.toFixed(2)}x
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0.8}
-                          max={1.25}
-                          step={0.05}
-                          value={config.speaking_rate}
-                          onChange={(e) =>
-                            setConfig((c) => ({ ...c, speaking_rate: Number(e.target.value) }))
-                          }
-                          className="mt-1 w-full accent-amber-400"
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap gap-4 text-xs text-zinc-300">
-                        <label className="inline-flex cursor-pointer items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={config.add_intro_outro}
-                            onChange={(e) =>
-                              setConfig((c) => ({ ...c, add_intro_outro: e.target.checked }))
-                            }
-                            className="accent-amber-400"
-                          />
-                          เพิ่มเสียง Intro / Outro Studio Chime
-                        </label>
-                        <label className="inline-flex cursor-pointer items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={config.strip_citations}
-                            onChange={(e) =>
-                              setConfig((c) => ({ ...c, strip_citations: e.target.checked }))
-                            }
-                            className="accent-amber-400"
-                          />
-                          ตัดเลขอ้างอิง [1, 2]
-                        </label>
-                      </div>
-                    </div>
-                  )}
-                </div>
-
-                {formError && (
-                  <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                    {formError}
-                  </div>
-                )}
-
+          {/* Recent Episodes */}
+          {jobs.length > 0 && (
+            <div className="border-t border-[var(--border-hairline)] pt-4">
+              <div className="mb-2 flex items-center justify-between px-2">
+                <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  {tr("ตอนล่าสุด", "Recent")}
+                </span>
                 <button
                   type="button"
-                  disabled={submitting || isRunning}
-                  onClick={() => void handleSubmit()}
-                  className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 px-4 py-3 text-sm font-bold text-zinc-950 shadow-lg shadow-amber-500/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                  onClick={() => setMainTab("library")}
+                  className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                 >
-                  <AudioLines className="h-4 w-4" />
-                  {submitting
-                    ? "กำลังส่งงานเข้าคิว..."
-                    : isRunning
-                      ? "กำลังผลิตพอดแคสต์..."
-                      : "สร้างพอดแคสต์ภาษาไทย (.MP3)"}
+                  {tr("ทั้งหมด", "All")}
                 </button>
               </div>
-            </section>
-
-            {/* RIGHT COLUMN: Live Pipeline, Studio Player, Synced Transcript (7 cols) */}
-            <section className="space-y-4 lg:col-span-7">
-              {!activeJob && (
-                <div className="rounded-2xl border border-zinc-800/90 bg-gradient-to-br from-[#161922] via-[#13151C] to-[#101218] p-7">
-                  <div className="inline-flex items-center gap-2 rounded-full border border-amber-400/30 bg-amber-500/10 px-3 py-1 text-xs font-medium text-amber-300">
-                    <Sparkles className="h-3.5 w-3.5" />
-                    End-to-End Thai Audio Pipeline
-                  </div>
-                  <h2 className="mt-4 text-2xl font-bold tracking-tight text-zinc-50">
-                    เปลี่ยนเปเปอร์วิจัยและชีทเรียน PDF
-                    <br />
-                    เป็นพอดแคสต์ภาษาไทยฟังได้ทันที
-                  </h2>
-                  <p className="mt-2.5 max-w-xl text-sm leading-relaxed text-zinc-400">
-                    แก้ปัญหา TTS อ่านข้อความไทยปนอังกฤษ ตัวเลข สูตร หรือวงเล็บเพี้ยนด้วย{" "}
-                    <span className="text-zinc-200">Protected-Span Thai Chunker</span>{" "}
-                    ผสานเสียง Neural ไทยสองพิธีกรและปรับความดังมาตรฐานพอดแคสต์ด้วย{" "}
-                    <span className="text-zinc-200">FFmpeg (-16 LUFS)</span>
-                  </p>
-
-                  <div className="mt-6 grid gap-3 sm:grid-cols-3">
-                    <FeaturePill
-                      title="ไม่ตัดผ่าตัวเลข & วงเล็บ"
-                      desc="ปกป้อง 98.5%, 5.3x, O(n log n), ฿1,500 และ (วงเล็บ) ให้อ่านลื่น"
-                    />
-                    <FeaturePill
-                      title="Synced Transcript"
-                      desc="ไฮไลต์ประโยคตามเวลาจริง คลิกข้ามไปฟังท่อนที่สนใจและแก้สคริปต์ได้"
-                    />
-                    <FeaturePill
-                      title="Production DevOps"
-                      desc="FastAPI + Redis/ARQ + SSE + Prometheus /metrics + Docker Compose"
-                    />
-                  </div>
-
-                  {samples.length > 0 && (
-                    <div className="mt-6 flex flex-wrap items-center gap-3">
-                      <button
-                        type="button"
-                        onClick={handleQuickDemoRun}
-                        className="inline-flex items-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-zinc-950 transition hover:bg-amber-400"
-                      >
-                        <AudioLines className="h-4 w-4" />
-                        ลองสร้างพอดแคสต์จากตัวอย่างเปเปอร์ AI ทันที
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setMainTab("inspector")}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800/60 px-3.5 py-2.5 text-xs text-zinc-200 transition hover:border-zinc-600"
-                      >
-                        <SplitSquareHorizontal className="h-3.5 w-3.5 text-amber-400" />
-                        ทดลองตัวแบ่งคำไทย
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {activeJob && activeJob.status !== "completed" && (
-                <PipelineStepper job={activeJob} />
-              )}
-
-              {activeJob && activeJob.status === "completed" && (
-                <>
-                  <PodcastPlayer
-                    job={activeJob}
-                    currentTime={currentTime}
-                    seekRequest={seekRequest}
-                    onTimeUpdate={setCurrentTime}
-                  />
-
-                  {/* Sub-tabs for Transcript / Thai Chunks / Telemetry */}
-                  <div className="rounded-2xl border border-zinc-800 bg-[#14161D] p-5">
-                    <div className="mb-4 flex flex-wrap items-center gap-1.5 border-b border-zinc-800 pb-3">
-                      <SubTabButton
-                        active={resultTab === "transcript"}
-                        onClick={() => setResultTab("transcript")}
-                        icon={<Headphones className="h-3.5 w-3.5" />}
-                        label={`สคริปต์ซิงก์เวลา (${activeJob.script_turns.length})`}
+              <div className="max-h-[300px] space-y-0.5 overflow-y-auto pr-0.5">
+                {jobs.slice(0, 6).map((job) => {
+                  const selected = activeJob?.id === job.id && mainTab === "studio";
+                  return (
+                    <button
+                      key={job.id}
+                      type="button"
+                      onClick={() => void handleSelectLibraryJob(job.id)}
+                      className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left transition ${
+                        selected
+                          ? "bg-[var(--bg-surface)] text-[var(--ink-primary)]"
+                          : "text-[var(--ink-secondary)] hover:bg-[#E7E1D7]"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass(job.status)}`}
+                        aria-hidden="true"
                       />
-                      <SubTabButton
-                        active={resultTab === "chunks"}
-                        onClick={() => setResultTab("chunks")}
-                        icon={<SplitSquareHorizontal className="h-3.5 w-3.5" />}
-                        label={`Thai Chunks (${activeJob.preprocess_chunks.length})`}
-                      />
-                      <SubTabButton
-                        active={resultTab === "metrics"}
-                        onClick={() => setResultTab("metrics")}
-                        icon={<Activity className="h-3.5 w-3.5" />}
-                        label="Pipeline Telemetry"
-                      />
-                    </div>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium">
+                        {job.title}
+                      </span>
+                      <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--ink-muted)]">
+                        {statusLabel(job.status, job.audio_duration_sec)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
 
-                    {resultTab === "transcript" && (
-                      <TranscriptView
-                        turns={activeJob.script_turns}
-                        currentTime={currentTime}
-                        isResynthesizing={resynthesizing}
-                        onSeekTo={handleSeekTo}
-                        onResynthesize={(edited) => void handleResynthesize(edited)}
-                      />
-                    )}
-
-                    {resultTab === "chunks" && (
-                      <PreprocessInspector
-                        jobChunks={activeJob.preprocess_chunks}
-                        jobSummary={activeJob.preprocess_summary}
-                      />
-                    )}
-
-                    {resultTab === "metrics" && <MetricsPanel metrics={activeJob.metrics} />}
-                  </div>
-                </>
-              )}
-            </section>
+        {/* Footer: Status + Language Switcher */}
+        <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-4">
+          <div className="flex min-w-0 items-center gap-2 text-xs text-[var(--ink-muted)]">
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${
+                health?.status === "ok" && health.ffmpeg ? "bg-[var(--host-a)]" : "bg-amber-600"
+              }`}
+              aria-hidden="true"
+            />
+            <span className="truncate">
+              {health
+                ? `${tr("พร้อม", "Ready")} · ${
+                    health.voicestudio_available
+                      ? "VoxCPM2"
+                      : (health.tts_engine ?? "edge").toUpperCase()
+                  }`
+                : tr("เชื่อมต่อ...", "Connecting...")}
+            </span>
           </div>
-        )}
-      </main>
+          <LangToggle />
+        </div>
+      </aside>
+
+      {/* MAIN CONTENT */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Mobile Header */}
+        <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--bg-canvas)]/95 px-4 py-2.5 backdrop-blur lg:hidden">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--bg-deck)] text-[var(--accent-bright)]">
+                <AudioWaveform className="h-3.5 w-3.5" aria-hidden="true" />
+              </span>
+              <span className="text-base font-bold text-[var(--ink-primary)]">PodThai Studio</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <LangToggle />
+              {activeJob && mainTab === "studio" && (
+                <button
+                  type="button"
+                  onClick={handleStartNewEpisode}
+                  className="inline-flex min-h-[36px] items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1.5 text-xs font-semibold text-white"
+                >
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  {tr("ตอนใหม่", "New")}
+                </button>
+              )}
+            </div>
+          </div>
+          <nav
+            aria-label={tr("เมนูหลักมือถือ", "Mobile navigation")}
+            className="mt-2.5 grid grid-cols-3 gap-1 rounded-xl bg-[var(--bg-sidebar)] p-1"
+          >
+            {navItems.map((item) => {
+              const active = mainTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setMainTab(item.id)}
+                  className={`min-h-[44px] rounded-lg px-2 py-2 text-xs font-semibold transition ${
+                    active
+                      ? "bg-[var(--bg-deck)] text-white"
+                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {item.mobileLabel}
+                </button>
+              );
+            })}
+          </nav>
+        </header>
+
+        <main className="mx-auto w-full max-w-[1040px] flex-1 px-4 py-7 sm:px-6 lg:px-10 lg:py-10">
+          {mainTab === "inspector" && (
+            <div className="space-y-6">
+              <div className="mx-auto max-w-[760px]">
+                <h2 className="text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+                  {tr("คำอ่านเฉพาะทาง & ทดสอบเสียงไทย", "Pronunciation Dictionary & Preview")}
+                </h2>
+              </div>
+              <PreprocessInspector initialText={sourceText || undefined} />
+            </div>
+          )}
+
+          {mainTab === "library" && (
+            <div className="space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-2xl font-bold tracking-[-0.02em] text-[var(--ink-primary)]">
+                  {tr("คลังพอดแคสต์ & RSS Feed", "Episode Library & RSS Feed")}
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleStartNewEpisode}
+                  className="inline-flex min-h-[42px] items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[var(--accent-hover)]"
+                >
+                  <Plus className="h-4 w-4" aria-hidden="true" />
+                  {tr("สร้างตอนใหม่", "New Episode")}
+                </button>
+              </div>
+              <LibraryPanel
+                jobs={jobs}
+                activeJobId={activeJob?.id ?? null}
+                rssInfo={rssInfo}
+                onSelectJob={(id) => void handleSelectLibraryJob(id)}
+                onDeleteJob={(id) => void handleDeleteLibraryJob(id)}
+              />
+            </div>
+          )}
+
+          {mainTab === "studio" && !activeJob && (
+            <StudioComposer
+              inputMode={inputMode}
+              onInputModeChange={setInputMode}
+              sourceText={sourceText}
+              onSourceTextChange={setSourceText}
+              pdfFiles={pdfFiles}
+              onAddPdfFiles={handleAddPdfFiles}
+              onRemovePdfFile={(idx) => setPdfFiles((prev) => prev.filter((_, i) => i !== idx))}
+              samples={samples}
+              onLoadSample={handleLoadSample}
+              onQuickDemoRun={handleQuickDemoRun}
+              config={config}
+              onConfigChange={setConfig}
+              ttsEngines={ttsEngines}
+              activeVoices={activeVoices}
+              onSelectTtsEngine={handleSelectTtsEngine}
+              submitting={submitting}
+              isRunning={isRunning}
+              formError={formError}
+              onSubmit={() => void handleSubmit()}
+            />
+          )}
+
+          {mainTab === "studio" && activeJob && (
+            <ListeningStage
+              activeJob={activeJob}
+              resynthesizing={resynthesizing}
+              onStartNewEpisode={handleStartNewEpisode}
+              onResynthesize={(edited) => void handleResynthesize(edited)}
+            />
+          )}
+        </main>
+      </div>
     </div>
   );
 }
 
-function NavTabButton({
-  active,
-  onClick,
-  icon,
-  label,
-  badge,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  label: string;
-  badge?: number;
-}) {
+export default function App() {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-        active
-          ? "bg-amber-500 text-zinc-950 font-semibold"
-          : "text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-100"
-      }`}
-    >
-      {icon}
-      <span>{label}</span>
-      {badge != null && (
-        <span
-          className={`rounded-full px-1.5 py-0.2 font-mono text-[10px] ${
-            active ? "bg-zinc-950/20 text-zinc-950" : "bg-zinc-800 text-zinc-300"
-          }`}
-        >
-          {badge}
-        </span>
-      )}
-    </button>
-  );
-}
-
-function SubTabButton({
-  active,
-  onClick,
-  icon,
-  label,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  label: string;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-        active
-          ? "border border-amber-400/40 bg-amber-500/15 text-amber-200"
-          : "border border-transparent text-zinc-400 hover:bg-zinc-800/70 hover:text-zinc-200"
-      }`}
-    >
-      {icon}
-      {label}
-    </button>
-  );
-}
-
-function FeaturePill({ title, desc }: { title: string; desc: string }) {
-  return (
-    <div className="rounded-xl border border-zinc-800/90 bg-[#0D0F14]/80 p-3.5">
-      <h3 className="text-xs font-semibold text-amber-300">{title}</h3>
-      <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">{desc}</p>
-    </div>
+    <LangProvider>
+      <StudioAppShell />
+    </LangProvider>
   );
 }

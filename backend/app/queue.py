@@ -96,9 +96,9 @@ class JobQueueManager:
         config: GenerationConfig,
         raw_text: str | None = None,
         pdf_path: Path | None = None,
+        pdf_paths: list[tuple[str, Path]] | None = None,
     ) -> None:
         if self.settings.queue_backend == "redis" and self._arq_pool is not None:
-            # Serialize full config including optional ephemeral api key for ARQ job only
             cfg_payload = config.model_dump()
             if config.llm_api_key:
                 cfg_payload["llm_api_key"] = config.llm_api_key
@@ -110,6 +110,7 @@ class JobQueueManager:
                 config_dict=cfg_payload,
                 raw_text=raw_text,
                 pdf_path=str(pdf_path) if pdf_path else None,
+                pdf_paths=[(name, str(path)) for name, path in pdf_paths] if pdf_paths else None,
             )
             return
 
@@ -123,6 +124,7 @@ class JobQueueManager:
                     "config": config,
                     "raw_text": raw_text,
                     "pdf_path": pdf_path,
+                    "pdf_paths": pdf_paths,
                 },
             )
         )
@@ -135,6 +137,8 @@ class JobQueueManager:
         turns: list[ScriptTurn],
         speaking_rate: float,
         add_intro_outro: bool,
+        tts_engine: str | None = None,
+        custom_pronunciations: dict[str, str] | None = None,
     ) -> None:
         if self.settings.queue_backend == "redis" and self._arq_pool is not None:
             await self._arq_pool.enqueue_job(
@@ -144,6 +148,8 @@ class JobQueueManager:
                 turns_dicts=[t.model_dump() for t in turns],
                 speaking_rate=speaking_rate,
                 add_intro_outro=add_intro_outro,
+                tts_engine=tts_engine,
+                custom_pronunciations=custom_pronunciations or {},
             )
             return
 
@@ -156,6 +162,8 @@ class JobQueueManager:
                     "turns": turns,
                     "speaking_rate": speaking_rate,
                     "add_intro_outro": add_intro_outro,
+                    "tts_engine": tts_engine,
+                    "custom_pronunciations": custom_pronunciations or {},
                 },
             )
         )

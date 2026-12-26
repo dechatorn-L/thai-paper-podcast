@@ -17,6 +17,20 @@ VOICE_OPTIONS: list[VoiceOption] = [
         locale="th-TH",
         description="โทนเสียงทุ้ม ฟังสบาย เหมาะเป็น Co-host ถาม-ตอบ หรือผู้บรรยายเดี่ยว",
     ),
+    VoiceOption(
+        id="en-US-AvaMultilingualNeural",
+        label="เอวา (หญิง · Multilingual ไทย-อังกฤษ)",
+        gender="female",
+        locale="multilingual",
+        description="เสียงหญิง Multilingual อ่านไทยปนศัพท์อังกฤษแม่นยำ (ใช้เป็นเสียงสำรองอัตโนมัติหาก Premwadee ล่ม)",
+    ),
+    VoiceOption(
+        id="en-US-AndrewMultilingualNeural",
+        label="แอนดรูว์ (ชาย · Multilingual ไทย-อังกฤษ)",
+        gender="male",
+        locale="multilingual",
+        description="เสียงชาย Multilingual โทนพอดแคสต์ พูดไทยและศัพท์เทคนิคอังกฤษได้ลื่นไหล",
+    ),
 ]
 
 SAMPLE_DOCUMENTS: list[SampleDocument] = [

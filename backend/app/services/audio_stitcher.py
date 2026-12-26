@@ -13,6 +13,9 @@ from pathlib import Path
 
 from app.models import ScriptTurn
 
+_WAV_SAMPLE_RATE = 24000
+_CHUNK_TRANSCODE_CONCURRENCY = 4
+
 
 @dataclass
 class StitchResult:
@@ -45,96 +48,79 @@ async def probe_duration_seconds(audio_path: Path) -> float:
     if not ffprobe:
         raise RuntimeError("ffprobe not found on PATH")
     raw = await _run_cmd(
-        [
-            ffprobe,
-            "-v",
-            "quiet",
-            "-print_format",
-            "json",
-            "-show_format",
-            str(audio_path),
-        ],
+        [ffprobe, "-v", "quiet", "-print_format", "json", "-show_format", str(audio_path)],
         label="ffprobe",
     )
-    info = json.loads(raw.decode("utf-8"))
-    return float(info["format"]["duration"])
+    return float(json.loads(raw.decode("utf-8"))["format"]["duration"])
 
 
-async def _normalize_to_wav(src_path: Path, dst_wav: Path) -> None:
+def read_wav_duration_seconds(wav_path: Path) -> float:
+    """Read exact PCM WAV duration from its header without spawning ffprobe."""
+    with wave.open(str(wav_path), "rb") as wf:
+        return wf.getnframes() / float(wf.getframerate())
+
+
+def write_silence_wav(duration_sec: float, dst_wav: Path) -> float:
+    """Write a 24kHz mono 16-bit PCM silence WAV via stdlib wave (zero FFmpeg spawn overhead)."""
+    n_samples = max(1, int(round(_WAV_SAMPLE_RATE * duration_sec)))
+    with wave.open(str(dst_wav), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(_WAV_SAMPLE_RATE)
+        wf.writeframes(b"\x00\x00" * n_samples)
+    return n_samples / float(_WAV_SAMPLE_RATE)
+
+
+async def _normalize_to_wav(
+    ffmpeg: str, src_path: Path, dst_wav: Path, sem: asyncio.Semaphore
+) -> None:
     """Convert any chunk MP3 into uniform 24kHz mono PCM WAV for glitch-free concat."""
-    ffmpeg = shutil.which("ffmpeg")
-    assert ffmpeg is not None
-    await _run_cmd(
-        [
-            ffmpeg,
-            "-y",
-            "-i",
-            str(src_path),
-            "-ar",
-            "24000",
-            "-ac",
-            "1",
-            "-c:a",
-            "pcm_s16le",
-            str(dst_wav),
-        ],
-        label="ffmpeg normalize chunk",
-    )
+    async with sem:
+        await _run_cmd(
+            [
+                ffmpeg,
+                "-y",
+                "-i",
+                str(src_path),
+                "-ar",
+                str(_WAV_SAMPLE_RATE),
+                "-ac",
+                "1",
+                "-c:a",
+                "pcm_s16le",
+                str(dst_wav),
+            ],
+            label="ffmpeg normalize chunk",
+        )
 
 
-async def _generate_silence_wav(duration_sec: float, dst_wav: Path) -> None:
-    ffmpeg = shutil.which("ffmpeg")
-    assert ffmpeg is not None
-    await _run_cmd(
-        [
-            ffmpeg,
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "anullsrc=channel_layout=mono:sample_rate=24000",
-            "-t",
-            f"{duration_sec:.3f}",
-            "-c:a",
-            "pcm_s16le",
-            str(dst_wav),
-        ],
-        label="ffmpeg silence",
-    )
-
-
-def _write_studio_chime_wav_sync(dst_wav: Path, *, outro: bool = False) -> None:
+def _write_studio_chime_wav_sync(dst_wav: Path, *, outro: bool = False) -> float:
     """Synthesize a gentle warm studio chime (24kHz mono PCM WAV) with smooth exponential envelope."""
-    sample_rate = 24000
-    if not outro:
-        dur = 1.35
-        notes = [
-            (0.00, 261.63, 0.13, 2.1),  # C4
-            (0.16, 329.63, 0.11, 2.2),  # E4
-            (0.32, 392.00, 0.10, 2.3),  # G4
-            (0.46, 523.25, 0.08, 2.6),  # C5
-        ]
-    else:
-        dur = 1.25
-        notes = [
-            (0.00, 392.00, 0.10, 2.4),  # G4
-            (0.15, 329.63, 0.10, 2.3),  # E4
-            (0.30, 261.63, 0.12, 2.0),  # C4
-        ]
-
-    total_samples = int(sample_rate * dur)
-    fade_in = int(sample_rate * 0.04)
-    fade_out = int(sample_rate * 0.25)
+    dur, notes = (
+        (1.25, [(0.00, 392.00, 0.10, 2.4), (0.15, 329.63, 0.10, 2.3), (0.30, 261.63, 0.12, 2.0)])
+        if outro
+        else (
+            1.35,
+            [
+                (0.00, 261.63, 0.13, 2.1),
+                (0.16, 329.63, 0.11, 2.2),
+                (0.32, 392.00, 0.10, 2.3),
+                (0.46, 523.25, 0.08, 2.6),
+            ],
+        )
+    )
+    total_samples = int(_WAV_SAMPLE_RATE * dur)
+    fade_in = int(_WAV_SAMPLE_RATE * 0.04)
+    fade_out = int(_WAV_SAMPLE_RATE * 0.25)
 
     frames = bytearray(total_samples * 2)
     for i in range(total_samples):
-        t = i / sample_rate
+        t = i / _WAV_SAMPLE_RATE
         val = 0.0
         for onset, freq, amp, decay in notes:
             if t >= onset:
                 dt = t - onset
-                attack = min(1.0, dt / 0.025)
-                val += amp * attack * math.exp(-decay * dt) * (
+                val += amp * min(1.0, dt / 0.025) * math.exp(-decay * dt) * (
                     0.8 * math.sin(2.0 * math.pi * freq * dt)
                     + 0.2 * math.sin(4.0 * math.pi * freq * dt)
                 )
@@ -142,45 +128,22 @@ def _write_studio_chime_wav_sync(dst_wav: Path, *, outro: bool = False) -> None:
             val *= i / max(1, fade_in)
         elif i > total_samples - fade_out:
             val *= max(0.0, (total_samples - i) / max(1, fade_out))
-
-        sample_int = max(-32767, min(32767, int(val * 32767)))
-        struct.pack_into("<h", frames, i * 2, sample_int)
+        struct.pack_into("<h", frames, i * 2, max(-32767, min(32767, int(val * 32767))))
 
     with wave.open(str(dst_wav), "wb") as wf:
         wf.setnchannels(1)
         wf.setsampwidth(2)
-        wf.setframerate(sample_rate)
+        wf.setframerate(_WAV_SAMPLE_RATE)
         wf.writeframes(frames)
+    return total_samples / float(_WAV_SAMPLE_RATE)
 
 
-async def _generate_studio_chime_wav(dst_wav: Path, *, outro: bool = False) -> None:
-    await asyncio.to_thread(_write_studio_chime_wav_sync, dst_wav, outro=outro)
-
-
-async def _concat_wavs(wav_paths: list[Path], out_wav: Path, list_file: Path) -> None:
-    ffmpeg = shutil.which("ffmpeg")
-    assert ffmpeg is not None
-    lines = []
-    for p in wav_paths:
-        # Escape single quotes and use forward slashes for FFmpeg concat demuxer portability
-        escaped = p.resolve().as_posix().replace("'", "'\\''")
-        lines.append(f"file '{escaped}'")
+async def _concat_wavs(ffmpeg: str, wav_paths: list[Path], out_wav: Path, list_file: Path) -> None:
+    # Escape single quotes and always write forward-slash absolute paths for Win/Linux portability
+    lines = [f"file '{p.resolve().as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for p in wav_paths]
     list_file.write_text("\n".join(lines), encoding="utf-8")
-
     await _run_cmd(
-        [
-            ffmpeg,
-            "-y",
-            "-f",
-            "concat",
-            "-safe",
-            "0",
-            "-i",
-            str(list_file),
-            "-c",
-            "copy",
-            str(out_wav),
-        ],
+        [ffmpeg, "-y", "-f", "concat", "-safe", "0", "-i", str(list_file), "-c", "copy", str(out_wav)],
         label="ffmpeg concat wav",
     )
 
@@ -194,7 +157,8 @@ async def stitch_podcast_audio(
     add_intro_outro: bool = True,
 ) -> StitchResult:
     """Stitch synthesized chunk MP3s into a mastered podcast MP3 with exact turn timestamps."""
-    if not check_ffmpeg_available():
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg or not shutil.which("ffprobe"):
         raise RuntimeError("FFmpeg / FFprobe not found on system PATH")
     if len(turns) != len(turn_chunk_files):
         raise ValueError("Turns count does not match synthesized chunk files count")
@@ -202,91 +166,90 @@ async def stitch_podcast_audio(
     wav_dir = work_dir / "wav"
     wav_dir.mkdir(parents=True, exist_ok=True)
 
-    # Shared reusable pause clips
+    # Reusable stdlib silence clips (instant, zero FFmpeg spawns)
     pause_chunk_wav = wav_dir / "pause_chunk.wav"
-    pause_same_speaker_wav = wav_dir / "pause_same.wav"
-    pause_switch_speaker_wav = wav_dir / "pause_switch.wav"
-    await asyncio.gather(
-        _generate_silence_wav(0.16, pause_chunk_wav),
-        _generate_silence_wav(0.28, pause_same_speaker_wav),
-        _generate_silence_wav(0.42, pause_switch_speaker_wav),
-    )
+    pause_same_wav = wav_dir / "pause_same.wav"
+    pause_switch_wav = wav_dir / "pause_switch.wav"
+    pause_chunk_dur = write_silence_wav(0.16, pause_chunk_wav)
+    pause_same_dur = write_silence_wav(0.28, pause_same_wav)
+    pause_switch_dur = write_silence_wav(0.42, pause_switch_wav)
+
+    # Transcode all MP3 chunks to uniform 24kHz mono PCM WAV in bounded parallel + optional chimes
+    sem = asyncio.Semaphore(_CHUNK_TRANSCODE_CONCURRENCY)
+    turn_wav_groups: list[list[Path]] = []
+    tasks: list[asyncio.Future[object] | asyncio.Coroutine[object, object, object]] = []
+    for turn_idx, chunk_mp3s in enumerate(turn_chunk_files):
+        group: list[Path] = []
+        for c_idx, mp3_path in enumerate(chunk_mp3s):
+            wav_path = wav_dir / f"t{turn_idx:03d}_c{c_idx:03d}.wav"
+            group.append(wav_path)
+            tasks.append(_normalize_to_wav(ffmpeg, mp3_path, wav_path, sem))
+        turn_wav_groups.append(group)
+
+    intro_wav = wav_dir / "intro.wav"
+    outro_wav = wav_dir / "outro.wav"
+    if add_intro_outro:
+        tasks.append(asyncio.to_thread(_write_studio_chime_wav_sync, intro_wav, outro=False))
+        tasks.append(asyncio.to_thread(_write_studio_chime_wav_sync, outro_wav, outro=True))
+
+    await asyncio.gather(*tasks)
 
     timeline_wavs: list[Path] = []
     cursor_sec = 0.0
 
     if add_intro_outro:
-        intro_wav = wav_dir / "intro.wav"
-        await _generate_studio_chime_wav(intro_wav, outro=False)
-        intro_dur = await probe_duration_seconds(intro_wav)
-        timeline_wavs.append(intro_wav)
-        timeline_wavs.append(pause_same_speaker_wav)
-        cursor_sec += intro_dur + 0.28
+        intro_dur = read_wav_duration_seconds(intro_wav)
+        timeline_wavs.extend([intro_wav, pause_same_wav])
+        cursor_sec += intro_dur + pause_same_dur
 
     timed_turns: list[ScriptTurn] = []
+    custom_pause_cache: dict[float, tuple[Path, float]] = {}
 
-    for turn_idx, (turn, chunk_mp3s) in enumerate(zip(turns, turn_chunk_files, strict=True)):
-        if not chunk_mp3s:
+    for turn_idx, (turn, chunk_wavs) in enumerate(zip(turns, turn_wav_groups, strict=True)):
+        if not chunk_wavs:
             continue
 
-        # Convert chunks to uniform WAV
-        chunk_wavs: list[Path] = []
-        for c_idx, mp3_path in enumerate(chunk_mp3s):
-            wav_path = wav_dir / f"t{turn_idx:03d}_c{c_idx:03d}.wav"
-            await _normalize_to_wav(mp3_path, wav_path)
-            chunk_wavs.append(wav_path)
-
-        # Merge chunks of this turn with subtle 160ms breathing pauses
-        turn_wav = wav_dir / f"turn_{turn_idx:03d}.wav"
-        if len(chunk_wavs) == 1:
-            turn_wav = chunk_wavs[0]
-        else:
-            interleaved: list[Path] = []
-            for idx, cw in enumerate(chunk_wavs):
-                interleaved.append(cw)
-                if idx + 1 < len(chunk_wavs):
-                    interleaved.append(pause_chunk_wav)
-            await _concat_wavs(interleaved, turn_wav, wav_dir / f"list_turn_{turn_idx:03d}.txt")
-
-        turn_dur = await probe_duration_seconds(turn_wav)
-        start_sec = round(cursor_sec, 2)
-        end_sec = round(cursor_sec + turn_dur, 2)
+        turn_dur = 0.0
+        for idx, cw in enumerate(chunk_wavs):
+            timeline_wavs.append(cw)
+            turn_dur += read_wav_duration_seconds(cw)
+            if idx + 1 < len(chunk_wavs):
+                timeline_wavs.append(pause_chunk_wav)
+                turn_dur += pause_chunk_dur
 
         timed_turns.append(
             turn.model_copy(
                 update={
-                    "start_sec": start_sec,
-                    "end_sec": end_sec,
+                    "start_sec": round(cursor_sec, 2),
+                    "end_sec": round(cursor_sec + turn_dur, 2),
                     "duration_sec": round(turn_dur, 2),
                 }
             )
         )
-
-        timeline_wavs.append(turn_wav)
         cursor_sec += turn_dur
 
-        # Add inter-turn pause before next turn
         if turn_idx + 1 < len(turns):
-            next_speaker = turns[turn_idx + 1].speaker_id
-            if next_speaker != turn.speaker_id:
-                timeline_wavs.append(pause_switch_speaker_wav)
-                cursor_sec += 0.42
+            if turn.pause_after_sec and turn.pause_after_sec > 0.45:
+                key = round(turn.pause_after_sec, 3)
+                if key not in custom_pause_cache:
+                    cp_wav = wav_dir / f"pause_custom_{key:.3f}.wav"
+                    custom_pause_cache[key] = (cp_wav, write_silence_wav(key, cp_wav))
+                cp_wav, cp_dur = custom_pause_cache[key]
+                timeline_wavs.append(cp_wav)
+                cursor_sec += cp_dur
+            elif turns[turn_idx + 1].speaker_id != turn.speaker_id:
+                timeline_wavs.append(pause_switch_wav)
+                cursor_sec += pause_switch_dur
             else:
-                timeline_wavs.append(pause_same_speaker_wav)
-                cursor_sec += 0.28
+                timeline_wavs.append(pause_same_wav)
+                cursor_sec += pause_same_dur
 
     if add_intro_outro:
-        outro_wav = wav_dir / "outro.wav"
-        await _generate_studio_chime_wav(outro_wav, outro=True)
-        timeline_wavs.append(pause_same_speaker_wav)
-        timeline_wavs.append(outro_wav)
+        timeline_wavs.extend([pause_same_wav, outro_wav])
 
     master_wav = wav_dir / "master.wav"
-    await _concat_wavs(timeline_wavs, master_wav, wav_dir / "list_master.txt")
+    await _concat_wavs(ffmpeg, timeline_wavs, master_wav, wav_dir / "list_master.txt")
 
-    # Master to crisp 192kbps podcast MP3 with EBU R128 loudness normalization
-    ffmpeg = shutil.which("ffmpeg")
-    assert ffmpeg is not None
     output_mp3.parent.mkdir(parents=True, exist_ok=True)
     await _run_cmd(
         [
@@ -310,11 +273,9 @@ async def stitch_podcast_audio(
     )
 
     final_dur = await probe_duration_seconds(output_mp3)
-    size_bytes = output_mp3.stat().st_size
-
     return StitchResult(
         output_path=output_mp3,
         duration_sec=round(final_dur, 2),
-        size_bytes=size_bytes,
+        size_bytes=output_mp3.stat().st_size,
         timed_turns=timed_turns,
     )
