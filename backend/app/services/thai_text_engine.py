@@ -76,11 +76,12 @@ _PROTECTED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "number",
         re.compile(
-            r"[฿$€£]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:%|x|X|ms|s|GB|MB|KB|TB|Hz|kHz|MHz|GHz)?"
+            r"\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*\d[\d,]*(?:\.\d+)?)+"
+            r"|[฿$€£]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:%|x|X|ms|s|GB|MB|KB|TB|Hz|kHz|MHz|GHz)?"
             r"|[฿$€£]?\d+(?:\.\d+)?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?(?:%|x|X|ms|GB|MB|KB|TB|kHz|MHz|GHz)"
             r"|v\d+(?:\.\d+){1,3}"
             r"|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b"
-            r"|\b\d+(?:\.\d+)?:\d+(?:\.\d+)?\b"
+            r"|\b\d+(?:\.\d+)?:\d+(?:\.\d+)?\b(?:\s*น\.)?"
             r"|±\s*\d+(?:\.\d+)?%?"
         ),
     ),
@@ -125,6 +126,32 @@ _THAI_CLAUSE_CUES = (
 
 _Repl = str | Callable[[re.Match[str]], str]
 
+_THAI_MONTHS = (
+    "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+    "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+)
+
+
+def _read_date(m: re.Match[str]) -> str:
+    """Read d/m/y as a Thai date, or m/d/y when the middle number cannot be a month."""
+    day, month = int(m.group(1)), int(m.group(2))
+    if month > 12:
+        day, month = month, day
+    if not (1 <= day <= 31 and 1 <= month <= 12):
+        return m.group(0)
+    return f"{day} {_THAI_MONTHS[month - 1]} {m.group(3)}"
+
+
+def _read_clock(m: re.Match[str]) -> str:
+    """Read h:mm as a time only with evidence for one; "1:10" and 16:10 screens stay ratios."""
+    cue, hour, minute, suffix = m.groups()
+    looks_like_time = minute.startswith("0") or (len(hour) == 2 and (hour, minute) != ("16", "10"))
+    if not (cue or suffix or looks_like_time):
+        return m.group(0)
+    minutes = f" {int(minute)} นาที" if int(minute) else ""
+    return f"{cue or ''}{int(hour)} นาฬิกา{minutes}"
+
+
 # Pre-compiled Thai TTS normalization pipeline (order-sensitive)
 _TTS_NORMALIZE_RULES: tuple[tuple[re.Pattern[str], _Repl], ...] = (
     (re.compile(r"https?://[^\s)]+|www\.[^\s)]+"), "ลิงก์เว็บไซต์"),
@@ -154,6 +181,8 @@ _TTS_NORMALIZE_RULES: tuple[tuple[re.Pattern[str], _Repl], ...] = (
         re.compile(r"\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)"),
         lambda m: f"{m.group(1).replace(',', '')} ดอลลาร์",
     ),
+    # "3 x 4" and "224x224" multiply; "5.3x 10 ครั้ง" is a multiplier and "0x10" is hex
+    (re.compile(r"(?<=\d)(?:\s+[xX×]\s*|×\s*|(?<!\b0)[xX])(?=\d)"), " คูณ "),
     (re.compile(r"(\d+(?:\.\d+)?)\s*[xX](?=\s|$|[.,)\u0e00-\u0e7f])"), r"\1 เท่า"),
     (re.compile(r"(\d+(?:\.\d+)?)\s*%"), r"\1 เปอร์เซ็นต์"),
     (re.compile(r"(\d+(?:\.\d+)?)\s*ms\b"), r"\1 มิลลิวินาที"),
@@ -165,7 +194,13 @@ _TTS_NORMALIZE_RULES: tuple[tuple[re.Pattern[str], _Repl], ...] = (
     (re.compile(r"(\d+(?:\.\d+)?)\s*MHz\b"), r"\1 เมกะเฮิรตซ์"),
     (re.compile(r"(\d+(?:\.\d+)?)\s*kHz\b"), r"\1 กิโลเฮิรตซ์"),
     (re.compile(r"(\d+(?:\.\d+)?)\s*Hz\b"), r"\1 เฮิรตซ์"),
+    (re.compile(r"((?:อัตราส่วน|สัดส่วน)\D{0,20}\d{1,3}):(\d{1,3})\b(?!:)"), r"\1 ต่อ \2"),
+    (
+        re.compile(r"(เวลา\s*)?(?<![\d:.])([01]?\d|2[0-3]):([0-5]\d)(?![\d:]|\s*นาที)(\s*น\.)?"),
+        _read_clock,
+    ),
     (re.compile(r"(?<!:)\b(\d{1,3}):(\d{1,3})\b(?!:)"), r"\1 ต่อ \2"),
+    (re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])"), _read_date),
     (re.compile(r"(?<!/)\b([1-9]\d?)/([1-9]\d?)\b(?!/)"), r"\1 ต่อ \2"),
     (re.compile(r"(?<=\d),(?=\d{3}\b)"), ""),
     # Thai & academic abbreviations
@@ -182,6 +217,16 @@ _TTS_NORMALIZE_RULES: tuple[tuple[re.Pattern[str], _Repl], ...] = (
     (re.compile(r"ต\.ย\."), "ตัวอย่าง"),
     (re.compile(r"กม\."), "กิโลเมตร"),
     (re.compile(r"ชม\."), "ชั่วโมง"),
+    # Rates: a counted amount or a plain unit "per" something; "วัน/เดือน/ปี" is still a list
+    (re.compile(rf"(?<=[{_THAI_CHAR_RANGE}A-Za-z])/s\b"), " ต่อ วินาที"),
+    (re.compile(r"(?<=\bkm)/h\b"), " ต่อ ชั่วโมง"),
+    (
+        re.compile(
+            rf"(\d\s*[{_THAI_CHAR_RANGE}]+|เมตร|บาท|ครั้ง|ไบต์)/"
+            r"(วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน|ปี|คน|ครั้ง)(?!/|ที่)"
+        ),
+        r"\1 ต่อ \2",
+    ),
     (re.compile(r"(?i)\be\.g\.,?\s*"), "เช่น "),
     (re.compile(r"(?i)\bi\.e\.,?\s*"), "กล่าวคือ "),
     (re.compile(r"(?i)\betc\."), "และอื่นๆ"),
@@ -203,7 +248,7 @@ _TTS_NORMALIZE_RULES: tuple[tuple[re.Pattern[str], _Repl], ...] = (
     # Brackets, word slashes, Thai <-> ASCII spacing, and whitespace cleanup
     (re.compile(r"\(\s*([^()]+?)\s*\)"), r", \1, "),
     (re.compile(r"\[\s*([^\[\]]+?)\s*\]"), r", \1, "),
-    (re.compile(rf"([{_THAI_CHAR_RANGE}A-Za-z0-9]+)/([{_THAI_CHAR_RANGE}A-Za-z0-9]+)"), r"\1 หรือ \2"),
+    (re.compile(rf"(?<=[{_THAI_CHAR_RANGE}A-Za-z0-9])/(?=[{_THAI_CHAR_RANGE}A-Za-z0-9])"), " หรือ "),
     (re.compile(rf"([{_THAI_CHAR_RANGE}])([A-Za-z0-9])"), r"\1 \2"),
     (re.compile(rf"([A-Za-z0-9])([{_THAI_CHAR_RANGE}])"), r"\1 \2"),
     (re.compile(r"\s*,\s*,+\s*"), ", "),
@@ -306,7 +351,8 @@ def apply_custom_pronunciations(
     )
     for term, reading in pairs:
         if _ASCII_TERM_RE.fullmatch(term):
-            out = re.sub(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", reading, out, flags=re.IGNORECASE)
+            literal = reading.replace("\\", r"\\")
+            out = re.sub(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", literal, out, flags=re.IGNORECASE)
         else:
             out = out.replace(term, reading)
     return out

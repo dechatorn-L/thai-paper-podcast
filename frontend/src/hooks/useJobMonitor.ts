@@ -20,7 +20,8 @@ export function useJobMonitor(
       const syncFull = async () => {
         try {
           const detail = await fetchJob(jobId);
-          onUpdate(() => detail);
+          // The user may have closed this job or opened another one while it was running.
+          onUpdate((prev) => (prev?.id === jobId ? detail : prev));
           if (detail.status === "completed" || detail.status === "failed") {
             if (pollTimer) window.clearInterval(pollTimer);
             onTerminal();

@@ -12,15 +12,18 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import (
     FileResponse,
+    JSONResponse,
     PlainTextResponse,
     RedirectResponse,
     Response,
     StreamingResponse,
 )
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
+from pydantic import ValidationError
 
 from app import __version__
 from app.config import Settings, get_settings
@@ -54,6 +57,11 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
 )
+
+
+def _describe_validation_error(exc: RequestValidationError | ValidationError) -> str:
+    """List what is wrong without the rejected input, which can hold the user's API key."""
+    return "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -94,13 +102,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    @app.exception_handler(RequestValidationError)
+    async def _on_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
+        return JSONResponse(status_code=422, content={"detail": _describe_validation_error(exc)})
+
+    def _base_url(request: Request) -> str:
+        return (cfg.public_base_url or str(request.base_url)).rstrip("/")
+
     def _parse_config_json(config_json: str) -> GenerationConfig:
         try:
             return GenerationConfig.model_validate_json(config_json)
-        except Exception as exc:
+        except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail=f"Invalid config_json: {exc}",
+                detail=f"Invalid config_json: {_describe_validation_error(exc)}",
             ) from exc
 
     def _validate_pdf_bytes(filename: str, raw_bytes: bytes) -> None:
@@ -126,8 +141,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if cfg.rss_feed_token and supplied_token != cfg.rss_feed_token:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid RSS feed token")
         episodes = await store.list_completed_jobs(limit=50)
-        base = str(request.base_url).rstrip("/") or cfg.public_base_url.rstrip("/")
-        xml_text = build_podcast_rss_xml(episodes=episodes, base_url=base, feed_path=feed_path)
+        xml_text = build_podcast_rss_xml(
+            episodes=episodes, base_url=_base_url(request), feed_path=feed_path
+        )
         return Response(content=xml_text, media_type="application/rss+xml; charset=utf-8")
 
     # --- Observability & Catalog ---
@@ -315,14 +331,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         saved_paths: list[tuple[str, Path]] = []
         filenames: list[str] = []
-        for idx, upload in enumerate(files):
-            fname = (upload.filename or f"document_{idx + 1}.pdf").strip()
-            raw_bytes = await upload.read()
-            _validate_pdf_bytes(fname, raw_bytes)
-            dest = job_dir / f"source_{idx + 1}.pdf"
-            dest.write_bytes(raw_bytes)
-            saved_paths.append((fname, dest))
-            filenames.append(fname)
+        try:
+            for idx, upload in enumerate(files):
+                fname = (upload.filename or f"document_{idx + 1}.pdf").strip()
+                raw_bytes = await upload.read()
+                _validate_pdf_bytes(fname, raw_bytes)
+                dest = job_dir / f"source_{idx + 1}.pdf"
+                dest.write_bytes(raw_bytes)
+                saved_paths.append((fname, dest))
+                filenames.append(fname)
+        except Exception:
+            shutil.rmtree(job_dir, ignore_errors=True)
+            raise
 
         source_name = " + ".join(filenames)[:180]
         title = (
@@ -487,11 +507,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/rss/info", response_model=RssFeedInfo, tags=["Distribution"])
     async def get_rss_info(request: Request) -> RssFeedInfo:
         episodes = await store.list_completed_jobs(limit=50)
-        base = str(request.base_url).rstrip("/") or cfg.public_base_url.rstrip("/")
         # Anyone can call this endpoint, so it shows where the token goes, never the token itself.
         path = "/api/rss/YOUR_TOKEN.xml" if cfg.rss_feed_token else "/api/rss.xml"
         return RssFeedInfo(
-            feed_url=f"{base}{path}",
+            feed_url=f"{_base_url(request)}{path}",
             private_token_enabled=bool(cfg.rss_feed_token),
             episode_count=len(episodes),
         )

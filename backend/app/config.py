@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     port: int = 8000
     data_dir: Path = Path("./data")
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
-    public_base_url: str = "http://localhost:8000"
+    public_base_url: str = ""  # Empty = use the address the request came in on
 
     # Database (SQLite local default; optional PostgreSQL DSN for cloud deployments)
     database_url: str = ""

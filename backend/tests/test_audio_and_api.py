@@ -212,3 +212,61 @@ def test_sse_events_stream_reports_terminal_status(tmp_path) -> None:
         assert events[-1]["status"] == "completed"
         assert events[-1]["progress"] == 100
 
+
+def test_validation_errors_are_readable_and_never_echo_the_api_key(tmp_path) -> None:
+    with _make_test_client(tmp_path) as client:
+        responses = [
+            client.post("/api/jobs/text", json={"config": {"llm_api_key": "user-secret"}}),
+            client.post(
+                "/api/jobs/pdf",
+                files={"file": ("a.pdf", b"%PDF-1.4", "application/pdf")},
+                data={"config_json": '{"llm_api_key": "user-secret",'},
+            ),
+        ]
+    for resp in responses:
+        assert resp.status_code == 422
+        assert isinstance(resp.json()["detail"], str)
+        assert "user-secret" not in resp.text
+    assert "text" in responses[0].json()["detail"]
+
+
+def test_public_base_url_overrides_the_request_host_in_rss_links(tmp_path) -> None:
+    settings = Settings(
+        data_dir=tmp_path, tts_engine="mock", public_base_url="https://pod.example/"
+    )
+    with TestClient(create_app(settings=settings)) as client:
+        assert client.get("/api/rss/info").json()["feed_url"] == "https://pod.example/api/rss.xml"
+        assert 'href="https://pod.example/api/rss.xml"' in client.get("/api/rss.xml").text
+
+    settings = Settings(data_dir=tmp_path, tts_engine="mock", public_base_url="")
+    with TestClient(create_app(settings=settings)) as client:
+        assert client.get("/api/rss/info").json()["feed_url"] == "http://testserver/api/rss.xml"
+
+
+def test_only_final_files_stay_on_disk(tmp_path) -> None:
+    jobs_dir = tmp_path / "data" / "jobs"
+    with _make_test_client(tmp_path) as client:
+        job_id = client.post(
+            "/api/jobs/text",
+            json={"text": SAMPLE_DOCUMENTS[1].text, "config": {"mode": "solo", "length": "quick"}},
+        ).json()["id"]
+        assert _wait_for_job_completion(client, job_id)["status"] == "completed"
+        # The job is reported complete just before its working files are removed.
+        deadline = time.monotonic() + 5
+        expected = ["podcast.mp3", "script.json", "script.md"]
+        while time.monotonic() < deadline:
+            left = sorted(p.name for p in (jobs_dir / job_id).iterdir())
+            if left == expected:
+                break
+            time.sleep(0.05)
+        assert left == expected
+
+        rejected = client.post(
+            "/api/jobs/multi-pdf",
+            files=[
+                ("files", ("ok.pdf", b"%PDF-1.4 ok", "application/pdf")),
+                ("files", ("bad.pdf", b"not a pdf", "application/pdf")),
+            ],
+        )
+        assert rejected.status_code == 400
+        assert [p.name for p in jobs_dir.iterdir()] == [job_id]

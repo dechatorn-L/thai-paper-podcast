@@ -15,7 +15,7 @@ from app import queue, worker
 from app.config import Settings
 from app.database import JobStore
 from app.main import create_app
-from app.models import GenerationConfig, JobStatus, LLMProvider
+from app.models import GenerationConfig, JobStatus, LLMProvider, ScriptTurn
 from app.queue import JobQueueManager
 from app.services import pipeline
 from app.services.ocr_service import ocr_pdf_pages_async
@@ -23,6 +23,7 @@ from app.services.pdf_extractor import extract_multiple_pdfs_async
 from app.services.samples import SAMPLE_DOCUMENTS
 from app.services.script_generator import _build_llm_prompt, generate_podcast_script
 from app.services.thai_text_engine import chunk_text_smart
+from app.services.tts_engine import SynthesisOutcome
 
 
 def _make_pdf(pages: list[str]) -> bytes:
@@ -172,6 +173,46 @@ async def _store_with_interrupted_job(settings: Settings) -> JobStore:
         await store.update_progress(job_id, status=status, progress=50, stage_message="x")
     await _create_job(store, "waiting")
     return store
+
+
+async def test_failed_chunk_stops_the_others_and_job_stays_failed(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finished: list[str] = []
+
+    async def _fake_synthesize(*, text: str, output_path, **_) -> SynthesisOutcome:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        if text == "bad":
+            raise RuntimeError("tts down")
+        await asyncio.sleep(0.1)
+        finished.append(text)
+        return SynthesisOutcome(engine_used="edge")
+
+    monkeypatch.setattr(pipeline, "synthesize_chunk", _fake_synthesize)
+    settings = Settings(data_dir=tmp_path, tts_engine="edge")
+    store = JobStore(settings.db_path)
+    await store.init()
+    await _create_job(store, "j")
+
+    await pipeline.run_resynthesize_pipeline(
+        job_id="j",
+        title="t",
+        turns=[
+            ScriptTurn(index=i, speaker_id="host_a", speaker_name="A", voice="v", raw_text=text, tts_text=text)
+            for i, text in enumerate(["ok", "bad", "ok"])
+        ],
+        speaking_rate=1.0,
+        add_intro_outro=False,
+        store=store,
+        settings=settings,
+    )
+    await asyncio.sleep(0.3)  # long enough for a leftover chunk to report progress
+
+    job = await store.get_job("j")
+    assert job is not None
+    assert (job.status, job.error) == (JobStatus.FAILED, "tts down")
+    assert finished == []
+    assert list((settings.jobs_dir / "j").iterdir()) == []
 
 
 def test_local_restart_closes_interrupted_jobs(tmp_path) -> None:

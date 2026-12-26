@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -71,7 +72,7 @@ def _record_stage(stages: list[StageTiming], stage: str, started: float) -> None
 
 @asynccontextmanager
 async def _pipeline_guard(
-    job_id: str, store: JobStore, fail_message: str
+    job_id: str, store: JobStore, job_dir: Path, fail_message: str
 ) -> AsyncIterator[None]:
     ACTIVE_JOBS.inc()
     try:
@@ -88,6 +89,8 @@ async def _pipeline_guard(
         )
     finally:
         ACTIVE_JOBS.dec()
+        for temp_dir in ("tts_chunks", "work"):
+            shutil.rmtree(job_dir / temp_dir, ignore_errors=True)
 
 
 async def _synthesize_and_stitch(
@@ -108,7 +111,7 @@ async def _synthesize_and_stitch(
     chunks_dir = job_dir / "tts_chunks"
     chunks_dir.mkdir(parents=True, exist_ok=True)
 
-    synth_items: list[tuple[str, str, Path]] = []
+    synth_items: list[tuple[str, ScriptTurn, Path]] = []
     turn_chunk_files: list[list[Path]] = []
     for t_idx, turn in enumerate(turns):
         files_for_turn: list[Path] = []
@@ -117,7 +120,7 @@ async def _synthesize_and_stitch(
                 continue
             out_file = chunks_dir / f"turn_{t_idx:03d}_chunk_{c_idx:03d}.mp3"
             files_for_turn.append(out_file)
-            synth_items.append((chunk_text, turn.voice, out_file))
+            synth_items.append((chunk_text, turn, out_file))
         turn_chunk_files.append(files_for_turn)
 
     total_chunks = len(synth_items)
@@ -141,16 +144,21 @@ async def _synthesize_and_stitch(
     engines_used: set[str] = set()
     tts_fallback_triggered = False
 
-    async def _worker(text: str, voice: str, out_file: Path) -> None:
+    async def _worker(text: str, turn: ScriptTurn, out_file: Path) -> None:
         nonlocal completed_count, tts_fallback_triggered
         outcome = await synthesize_chunk(
             text=text,
-            voice=voice,
+            voice=turn.voice,
             speaking_rate=speaking_rate,
             output_path=out_file,
             engine=requested_tts_engine,
             settings=settings,
             semaphore=semaphore,
+            host_edge_voice=(
+                settings.default_host_b_voice
+                if turn.speaker_id == "host_b"
+                else settings.default_host_a_voice
+            ),
         )
         async with progress_lock:
             engines_used.add(outcome.engine_used)
@@ -167,7 +175,15 @@ async def _synthesize_and_stitch(
                 ),
             )
 
-    await asyncio.gather(*(_worker(txt, v, fp) for txt, v, fp in synth_items))
+    tasks = [asyncio.create_task(_worker(*item)) for item in synth_items]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        # gather() leaves the other chunks running after one fails; they would set a failed job back
+        # to "synthesizing" and recreate the working folder.
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
     _record_stage(stages, "synthesizing", t_synth)
 
     t_stitch = time.perf_counter()
@@ -247,7 +263,7 @@ async def run_podcast_pipeline(
     job_dir = settings.jobs_dir / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
 
-    async with _pipeline_guard(job_id, store, "เกิดข้อผิดพลาดระหว่างสร้างพอดแคสต์"):
+    async with _pipeline_guard(job_id, store, job_dir, "เกิดข้อผิดพลาดระหว่างสร้างพอดแคสต์"):
         merged_pronunciations = {
             **(await store.get_pronunciation_dict()),
             **config.custom_pronunciations,
@@ -392,7 +408,7 @@ async def run_resynthesize_pipeline(
     job_dir = settings.jobs_dir / job_id
     job_dir.mkdir(parents=True, exist_ok=True)
 
-    async with _pipeline_guard(job_id, store, "เกิดข้อผิดพลาดระหว่างสังเคราะห์เสียงใหม่"):
+    async with _pipeline_guard(job_id, store, job_dir, "เกิดข้อผิดพลาดระหว่างสังเคราะห์เสียงใหม่"):
         merged_pronunciations = {
             **(await store.get_pronunciation_dict()),
             **(custom_pronunciations or {}),

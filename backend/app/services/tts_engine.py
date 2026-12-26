@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import time
 from dataclasses import dataclass
@@ -18,6 +19,8 @@ from app.models import TTSEngineStatus, VoiceOption
 from app.services.samples import VOICE_OPTIONS
 
 logger = logging.getLogger(__name__)
+
+_EDGE_VOICE_ID_RE = re.compile(r"[a-z]{2,}-[A-Z]{2,}-.+Neural")
 
 # Automatic failover chain when a Microsoft Edge voice endpoint suffers a temporary outage (e.g. WS 1006)
 _EDGE_VOICE_FALLBACKS: dict[str, list[str]] = {
@@ -166,7 +169,7 @@ async def _synthesize_edge(
     text: str, voice: str, speaking_rate: float, output_path: Path, *, retries: int = 2
 ) -> bool:
     """Synthesize via Edge-TTS with automatic failover to healthy Thai/Multilingual voices on WS outage."""
-    primary_voice = voice if "-" in voice else "th-TH-PremwadeeNeural"
+    primary_voice = voice
     rate_str = format_edge_rate(speaking_rate)
 
     now = time.monotonic()
@@ -349,12 +352,18 @@ async def synthesize_chunk(
     engine: str = "edge",
     settings: Settings | None = None,
     semaphore: asyncio.Semaphore | None = None,
+    host_edge_voice: str = "th-TH-PremwadeeNeural",
 ) -> SynthesisOutcome:
-    """Synthesize a single normalized text chunk into an MP3 file with graceful fallback."""
+    """Synthesize a single normalized text chunk into an MP3 file with graceful fallback.
+
+    Edge does not know VoiceStudio profile names, so those chunks use `host_edge_voice` there.
+    """
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clean_text = text.strip()
     if not clean_text:
         raise ValueError("Cannot synthesize empty text chunk")
+
+    edge_voice = voice if _EDGE_VOICE_ID_RE.fullmatch(voice) else host_edge_voice
 
     async def _run() -> SynthesisOutcome:
         if engine == "mock":
@@ -377,11 +386,11 @@ async def synthesize_chunk(
                 if fallback_engine == "mock":
                     await _synthesize_mock(clean_text, voice, speaking_rate, output_path)
                 else:
-                    await _synthesize_edge(clean_text, voice, speaking_rate, output_path)
+                    await _synthesize_edge(clean_text, edge_voice, speaking_rate, output_path)
                 TTS_CHUNKS_SYNTHESIZED.labels(engine=fallback_engine).inc()
                 return SynthesisOutcome(engine_used=fallback_engine, fallback_triggered=True)
 
-        voice_fallback = await _synthesize_edge(clean_text, voice, speaking_rate, output_path)
+        voice_fallback = await _synthesize_edge(clean_text, edge_voice, speaking_rate, output_path)
         TTS_CHUNKS_SYNTHESIZED.labels(engine="edge").inc()
         return SynthesisOutcome(engine_used="edge", fallback_triggered=voice_fallback)
 

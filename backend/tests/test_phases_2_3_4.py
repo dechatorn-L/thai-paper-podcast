@@ -7,17 +7,22 @@ import json
 import struct
 import time
 import wave
+from pathlib import Path
 from xml.etree import ElementTree as ET
 
+import edge_tts
 import httpx
 import pymupdf
 import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.database import JobStore
 from app.main import create_app
-from app.models import GenerationConfig, LLMProvider
+from app.models import GenerationConfig, JobStatus, LLMProvider, ScriptTurn
+from app.services import tts_engine
 from app.services.pdf_extractor import extract_text_from_pdf_async
+from app.services.pipeline import run_resynthesize_pipeline
 from app.services.samples import SAMPLE_DOCUMENTS
 from app.services.thai_text_engine import apply_custom_pronunciations, chunk_text_smart
 from app.services.tts_engine import resolve_voicestudio_voice, synthesize_chunk
@@ -146,6 +151,53 @@ async def test_voicestudio_graceful_fallback_when_offline(
     assert outcome.fallback_triggered is True
     assert outcome.engine_used == "mock"
     assert out_mp3.exists() and out_mp3.stat().st_size > 500
+
+
+@pytest.mark.parametrize("requested_engine", ["voicestudio", "edge"])
+async def test_hosts_keep_distinct_edge_voices_for_voicestudio_profiles(
+    tmp_path, monkeypatch: pytest.MonkeyPatch, requested_engine: str
+) -> None:
+    voices_used: list[str] = []
+
+    class _FakeCommunicate:
+        def __init__(self, text: str, voice: str, rate: str) -> None:
+            self.text, self.voice = text, voice
+
+        async def save(self, path: str) -> None:
+            voices_used.append(self.voice)
+            await tts_engine._synthesize_mock(self.text, self.voice, 1.0, Path(path))
+
+    monkeypatch.setattr(edge_tts, "Communicate", _FakeCommunicate)
+    settings = Settings(
+        data_dir=tmp_path,
+        voicestudio_url="http://127.0.0.1:9",  # nothing listens here
+        voicestudio_cli_fallback=False,
+        tts_concurrency=1,
+    )
+    store = JobStore(settings.db_path)
+    await store.init()
+    await store.create_job(job_id="j", title="t", source_name="s", source_type="resynth", config_dict={})
+    turns = [
+        ScriptTurn(
+            index=i, speaker_id=speaker, speaker_name=speaker, voice=voice, raw_text="สวัสดี", tts_text="สวัสดี"
+        )
+        for i, (speaker, voice) in enumerate([("host_a", "Prof Voice"), ("host_b", "my-cloned-voice")])
+    ]
+
+    await run_resynthesize_pipeline(
+        job_id="j",
+        title="t",
+        turns=turns,
+        speaking_rate=1.0,
+        add_intro_outro=False,
+        store=store,
+        settings=settings,
+        tts_engine=requested_engine,
+    )
+
+    job = await store.get_job("j")
+    assert job is not None and job.status == JobStatus.COMPLETED, job
+    assert voices_used == ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"]
 
 
 # --- Phase 2: Scanned PDF OCR Fallback ---
@@ -425,10 +477,6 @@ def test_text_job_active_recall_solo(tmp_path) -> None:
 async def test_edge_voice_auto_failover_on_ws_1006(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import edge_tts
-
-    from app.services import tts_engine
-
     tts_engine._UNHEALTHY_EDGE_VOICES.clear()
     called_voices: list[str] = []
 
@@ -515,4 +563,3 @@ def test_pronunciation_upsert_updates_existing_term(tmp_path) -> None:
         assert second.status_code == 201
         assert second.json()["id"] == first.json()["id"]
         assert second.json()["reading"] == "เออาร์คิว"
-
