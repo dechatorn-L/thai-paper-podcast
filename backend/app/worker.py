@@ -10,6 +10,7 @@ import asyncio
 import logging
 import signal
 from collections.abc import Coroutine
+from functools import partial
 from typing import Any
 
 from arq import Retry
@@ -19,6 +20,7 @@ from prometheus_client import start_http_server
 
 from app.config import get_settings
 from app.database import create_job_store
+from app.events import publish_progress
 from app.metrics import JOBS_COMPLETED
 from app.models import GenerationConfig, JobStatus, ScriptTurn
 from app.queue import AUDIO_QUEUE, TEXT_QUEUE, reveal_key
@@ -37,6 +39,7 @@ async def startup(ctx: dict[str, Any]) -> None:
     settings = get_settings()
     store = create_job_store(settings)
     await store.init()
+    store.publish = partial(publish_progress, ctx["redis"])
     ctx["settings"] = settings
     ctx["store"] = store
     if settings.worker_metrics_port:

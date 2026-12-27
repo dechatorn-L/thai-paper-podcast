@@ -1,0 +1,83 @@
+# promtool test rules alerts_test.yml
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: healthy and idle, no alert
+    interval: 15s
+    input_series:
+      - { series: 'up{job="podthai-api"}', values: "1x80" }
+      - { series: 'up{job="podthai-text-worker"}', values: "1x80" }
+      - { series: 'up{job="podthai-audio-worker"}', values: "1x80" }
+      - { series: 'podcast_jobs_completed_total{status="completed"}', values: "0x80" }
+      - { series: 'podcast_jobs_completed_total{status="failed"}', values: "0x80" }
+      - { series: 'podcast_audio_rtf_bucket{le="1"}', values: "0x80" }
+      - { series: 'podcast_audio_rtf_bucket{le="+Inf"}', values: "0x80" }
+      - { series: 'podcast_tts_fallbacks_total{requested_engine="edge_voice"}', values: "0x80" }
+    promql_expr_test:
+      - { expr: 'count(ALERTS) or vector(0)', eval_time: 15m, exp_samples: [{ labels: "{}", value: 0 }] }
+
+  - name: API stops answering, and the only audio worker disappears from DNS
+    interval: 15s
+    input_series:
+      - { series: 'up{job="podthai-api"}', values: "1x20 0x20" }
+      - { series: 'up{job="podthai-text-worker"}', values: "1x40" }
+      - { series: 'up{job="podthai-audio-worker"}', values: "1x20 stale" }
+    alert_rule_test:
+      - { alertname: TargetDown, eval_time: 5m, exp_alerts: [] }
+      - alertname: TargetDown
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels: { severity: critical, job: podthai-api }
+            exp_annotations: { summary: "podthai-api is not answering" }
+          - exp_labels: { severity: critical, job: podthai-audio-worker }
+            exp_annotations: { summary: "podthai-audio-worker is not answering" }
+
+  - name: one failed job is not an outage
+    interval: 15s
+    input_series:
+      - { series: 'podcast_jobs_completed_total{status="completed"}', values: "0x40" }
+      - { series: 'podcast_jobs_completed_total{status="failed"}', values: "0x20 1x20" }
+    alert_rule_test:
+      - { alertname: HighJobFailureRate, eval_time: 8m, exp_alerts: [] }
+
+  - name: half of the jobs fail, spread over two workers
+    interval: 15s
+    input_series:
+      - { series: 'podcast_jobs_completed_total{status="completed",instance="audio"}', values: "0x20 2x20" }
+      - { series: 'podcast_jobs_completed_total{status="failed",instance="audio"}', values: "0x20 1x20" }
+      - { series: 'podcast_jobs_completed_total{status="failed",instance="text"}', values: "0x20 1x20" }
+    alert_rule_test:
+      - alertname: HighJobFailureRate
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels: { severity: critical }
+            exp_annotations: { summary: "50% of episodes failed in the last 10 minutes" }
+
+  - name: episodes take longer to make than to hear
+    interval: 15s
+    input_series:
+      - { series: 'podcast_audio_rtf_bucket{le="1.0"}', values: "0x80" }
+      - { series: 'podcast_audio_rtf_bucket{le="1.5"}', values: "0x80" }
+      - { series: 'podcast_audio_rtf_bucket{le="2.5"}', values: "0+1x80" }
+      - { series: 'podcast_audio_rtf_bucket{le="+Inf"}', values: "0+1x80" }
+    alert_rule_test:
+      - { alertname: HighAudioRTF, eval_time: 4m, exp_alerts: [] }
+      - alertname: HighAudioRTF
+        eval_time: 15m
+        exp_alerts:
+          - exp_labels: { severity: warning }
+            exp_annotations:
+              summary: "Making an episode takes longer than listening to it (P95 RTF 2.45)"
+
+  - name: the main voice is down
+    interval: 15s
+    input_series:
+      - { series: 'podcast_tts_fallbacks_total{requested_engine="edge_voice"}', values: "0x20 10x60" }
+    promql_expr_test:
+      - expr: 'ALERTS{alertname="TTSFallbackSpike"}'
+        eval_time: 10m
+        exp_samples:
+          - { labels: 'ALERTS{alertname="TTSFallbackSpike",alertstate="firing",severity="warning"}', value: 1 }

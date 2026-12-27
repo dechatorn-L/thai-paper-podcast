@@ -103,5 +103,10 @@ jobs:
           docker compose config -q
           docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q
 
+      - name: Check Prometheus config & test alert rules
+        run: >
+          docker run --rm -v "$PWD/monitoring/prometheus:/rules:ro" -w /rules --entrypoint sh prom/prometheus:v2.55.1
+          -c "promtool check config prometheus.yml && promtool test rules alerts_test.yml"
+
       - name: Build backend & frontend images
         run: docker compose build api frontend

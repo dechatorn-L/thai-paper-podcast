@@ -14,7 +14,7 @@
 | 2 | P0 (✅ เสร็จ 2026-12-27) | เดิม `DATABASE_URL` และไฟล์ DDL ของ PostgreSQL มีไว้แล้ว แต่ `JobStore` ใช้ `aiosqlite` อย่างเดียว | `backend/app/database.py`, `backend/app/database_pg.py`, `backend/app/config.py`, `docker-compose.observability.yml` | รัน `api` กับ `worker` แยกเครื่องบน Cloud ไม่ได้ และ SQLite เสี่ยง lock เมื่อเพิ่มจำนวน worker |
 | 3 | P1 (✅ เสร็จ 2026-12-27) | เดิมไฟล์ PDF ที่อัปโหลดและไฟล์ `script.md`/`script.json` อ้างอิง path บนดิสก์เครื่อง API โดยตรง | `backend/app/main.py`, `backend/app/storage.py`, `backend/app/services/pipeline.py` | ถ้า API และ Worker อยู่คนละโหนดโดยไม่มี shared volume งาน PDF จะหาไฟล์ไม่เจอและโหลดสคริปต์ไม่ได้ (404) |
 | 4 | P1 (✅ เสร็จ 2026-12-27) | เดิมใช้ ARQ Worker ตัวเดียวรันทั้งขั้น Text/LLM และขั้น Audio/TTS/FFmpeg | `backend/app/worker.py`, `backend/app/queue.py`, `backend/app/services/text_stage.py`, `backend/app/services/pipeline.py`, `docker-compose.yml` | scale งาน I/O (PDF/OCR/LLM) แยกจากงานหนัก (TTS/FFmpeg) ไม่ได้ และถ้า TTS พังต้องเริ่มสร้างสคริปต์ใหม่ |
-| 5 | P1 | SSE `/api/jobs/{id}/events` แจ้งเตือนผ่าน RAM ของโปรเซสเดียว ทำให้โหมด Redis ต้องตกไป poll ฐานข้อมูลทุก 0.6 วินาที และยังไม่มี Alert Rules | `backend/app/main.py`, `backend/app/database.py`, `monitoring/prometheus/` | เพิ่ม query ไปยังฐานข้อมูลโดยไม่จำเป็นเมื่อมีผู้ใช้ดูหน้าจอพร้อมกันหลายคน และไม่มีการแจ้งเตือนเมื่อระบบช้าหรือพัง |
+| 5 | P1 (✅ เสร็จ 2026-12-27) | เดิม SSE `/api/jobs/{id}/events` แจ้งเตือนผ่าน RAM ของโปรเซสเดียว ทำให้โหมด Redis ต้องตกไป poll ฐานข้อมูลทุก 0.6 วินาที และยังไม่มี Alert Rules | `backend/app/main.py`, `backend/app/database.py`, `monitoring/prometheus/` | เพิ่ม query ไปยังฐานข้อมูลโดยไม่จำเป็นเมื่อมีผู้ใช้ดูหน้าจอพร้อมกันหลายคน และไม่มีการแจ้งเตือนเมื่อระบบช้าหรือพัง |
 | 6 | P0 | Observability Stack รันบน Docker จริงแล้ว (2026-12-27) แต่ยังไม่ได้ Deploy ขึ้น Public Cloud URL และยังไม่มี Rate Limit สำหรับ Public Demo | `infra/terraform/main.tf`, `backend/fly.toml`, `infra/vps/Caddyfile`, `README.md` | ขาด Live URL และภาพหลักฐาน Grafana/Load Test จริงสำหรับนำเสนอและใส่ Portfolio |
 
 ## 2. รายละเอียดงานต่อยอดทั้ง 6 หัวข้อ
@@ -137,6 +137,16 @@ flowchart LR
 
 ### งานที่ 5 (P1): Redis Pub/Sub สำหรับ SSE และ Prometheus Alert Rules
 
+สถานะ: ✅ เสร็จ 2026-12-27 และผ่านเกณฑ์ตรวจสอบบน Docker จริง มี 6 จุดที่ต่างจากแผนด้านล่าง:
+- ใช้ channel เดียว (`podthai:events`) แทน channel แยกตามงาน API แต่ละตัวจึงใช้ connection เดียวไม่ว่าจะมีคนเปิดดูกี่คน โค้ดอยู่ใน `backend/app/events.py`
+- Pub/Sub ไม่รับประกันว่า event จะถึง ถ้าเงียบเกิน 5 วินาที stream จะเช็กฐานข้อมูลเอง (เดิมทุก 0.6 วินาที) การลบตอนระหว่างที่มีคนเปิดดูอยู่ก็ใช้ทางนี้ stream จึงปิดช้าลงเป็นไม่เกิน 5 วินาที
+- ถ้าส่ง event ไม่ได้ใน 1 วินาที worker จะเขียน warning แล้วทำงานต่อ เพราะข้อมูลอยู่ในฐานข้อมูลแล้ว
+- `WorkerMetricsDown` เปลี่ยนเป็น `TargetDown` ให้ครอบคลุม API ด้วย และเช็กกรณีที่ worker หายไปจาก DNS จนไม่มีค่า `up` เลย
+- `HighJobFailureRate` ต้องมีงานล้มเหลวอย่างน้อย 2 งาน เพราะงานเดียวอาจเป็นแค่ PDF เสีย
+- กฎมีเทสต์ใน `monitoring/prometheus/alerts_test.yml` และ CI รันด้วย `promtool`
+
+ข้อจำกัด: ยังไม่มี Alertmanager จึงดู alert ได้ที่หน้า Prometheus เท่านั้น และถ้ารัน worker 2 ตัวแล้วหายไปตัวเดียว `TargetDown` อาจไม่ขึ้น เพราะ DNS ยังตอบตัวที่เหลือ
+
 ปัญหา: เมื่อรันแยก container ปัจจุบัน `main.py` ต้องรอ timeout 0.6 วินาทีแล้วค่อย query ฐานข้อมูลซ้ำเพื่ออัปเดตหน้า PipelineStepper และยังไม่มีกฎ Alert สำหรับตรวจจับความผิดปกติ
 
 แนวทางแก้ไข:
@@ -191,7 +201,7 @@ flowchart LR
 ### รอบที่ 2: แยก Text/Audio Workers, Stateless Storage และ Real-time SSE (2 ถึง 3 วัน)
 - [x] ทำ **งานที่ 3**: เก็บ input PDF ลง S3/MinIO และให้ `/api/jobs/{id}/script` สร้างไฟล์จาก DB ได้
 - [x] ทำ **งานที่ 4**: แยก `text-worker` กับ `audio-worker` และแยกคิว `podthai:text` / `podthai:audio`
-- [ ] ทำ **งานที่ 5**: เพิ่ม Redis Pub/Sub สำหรับ SSE และเพิ่ม `monitoring/prometheus/alerts.yml`
+- [x] ทำ **งานที่ 5**: เพิ่ม Redis Pub/Sub สำหรับ SSE และเพิ่ม `monitoring/prometheus/alerts.yml`
 - [ ] เพิ่ม unit/integration tests ครอบคลุมทุกส่วนที่แก้ และรัน `k6` ทดสอบโหลดบน Docker stack
 
 ### รอบที่ 3: Cloud Deploy, ป้องกัน Public Demo และสรุปหลักฐาน Portfolio (1 ถึง 2 วัน)

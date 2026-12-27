@@ -57,7 +57,7 @@
 
 ## หลักฐานการตรวจสอบล่าสุด
 
-- **Backend (2026-12-27):** `ruff check app tests` 0 errors · `pytest -v` **139/139 passed** (ครอบคลุม Phase 1–4 ครบทุกโมดูล และ 7 เคสรันกับ PostgreSQL 16 จริง)
+- **Backend (2026-12-27):** `ruff check app tests` 0 errors · `pytest -v` **144/144 passed** (ครอบคลุม Phase 1–4 ครบทุกโมดูล และ 7 เคสรันกับ PostgreSQL 16 จริง)
 - **Frontend (2026-12-27):** `tsc --noEmit` 0 errors · `vitest run` **17/17 passed** · `vite build` ผ่าน
 - **Docker Compose (2026-12-27):** `docker compose config -q` และ `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` ผ่านทั้งคู่
 - **Docker จริง (2026-12-27):** build image ทั้งสามและรัน stack เต็มบน Docker Desktop ผ่านทุก service สร้างตอนด้วยเสียง Edge ยาว 188 วินาทีผ่าน Redis worker (RTF 0.053), เปรียบเทียบ 2 PDF, สังเคราะห์ใหม่, ฟัง เลื่อน ดาวน์โหลดผ่าน API, RSS token และลบไฟล์ใน MinIO ใช้ได้ bucket ไม่เปิดสาธารณะ งานที่ค้างอยู่ทำต่อจนเสร็จหลัง restart worker
@@ -65,6 +65,7 @@
 - **PostgreSQL (2026-12-27, เฟส 5 งานที่ 2):** รัน stack เต็มบน Docker กับ worker 2 ตัวด้วยเสียง mock สร้าง 10 ตอน ข้อมูลอยู่ใน PostgreSQL ครบ ไฟล์เสียงอยู่ใน MinIO ครบ และไม่มีไฟล์ SQLite เกิดขึ้น หยุด PostgreSQL แล้ว `/ready` ตอบ 503 ใน 3 วินาที เปิดกลับมาแล้ว API ใช้ได้ต่อโดยไม่ต้อง restart
 - **API กับ worker ไม่แชร์ดิสก์ (2026-12-27, เฟส 5 งานที่ 3):** รันบน Docker กับ worker 2 ตัวที่ไม่มี volume สร้างตอนจาก PDF เดียวและ 2 PDF ได้ครบทั้ง `.mp3`, `.md` และ `.json` คีย์ของผู้ใช้ไปถึง LLM (ตัวจำลอง) และไม่พบคีย์ใน Redis, MinIO หรือ log หยุด worker ระหว่างทำ 6 งานแล้วเสร็จครบทั้ง 6 เมื่อจบงานไม่มี PDF ค้างใน MinIO และไม่มีไฟล์ค้างบนดิสก์ของ API หรือ worker
 - **แยก text-worker กับ audio-worker (2026-12-27, เฟส 5 งานที่ 4):** รัน stack เต็มบน Docker กับ worker อย่างละ 2 ตัวด้วยเสียง mock และ LLM จำลอง Prometheus เห็นครบ 4 ตัวเป็น `up` งานในคิวเสียงมีแค่เลขของตอน ไม่พบคีย์ของผู้ใช้ใน Redis หรือ log และสังเคราะห์ใหม่ได้ขณะปิด `text-worker` จำลองให้เสียงล้มเหลวครั้งแรกแล้วระบบลองใหม่จนเสร็จโดยเรียก LLM ครั้งเดียว ถ้าล้มเหลวครบ 3 ครั้งจึงขึ้นว่าล้มเหลว หยุด `audio-worker` หนึ่งตัวระหว่างทำ 6 งานแล้วเสร็จครบทั้ง 6 ส่วน core stack และ `arq app.worker.WorkerSettings` ตัวเดียวก็สร้างตอนและสังเคราะห์ใหม่ได้
+- **Progress ผ่าน Redis Pub/Sub และ alert (2026-12-27, เฟส 5 งานที่ 5):** รัน stack เต็มบน Docker ด้วยเสียง mock เปิดดูงานเดียวกัน 5 จอผ่าน nginx ทุกจอได้ครบ 42 event หลัง Redis ได้รับไม่เกิน 2.3 ms และไม่มีการ poll ฐานข้อมูลระหว่างงาน (ทั้งงานมี query ดูความคืบหน้า 11 ครั้ง เป็นตอนเปิดจอ 10 ครั้ง) restart Redis แล้ว API ต่อกลับเองและ event กลับมาตามปกติ `arq app.worker.WorkerSettings` ตัวเดียวก็ได้ผลเท่ากัน Prometheus โหลดกฎครบ 4 ข้อ ปิด `audio-worker` แล้ว `TargetDown` ขึ้นใน 68 วินาทีและหายเมื่อเปิดกลับ ส่วนอีก 3 กฎทดสอบด้วย `promtool` เท่านั้น
 - **อัปเดต API โดยไม่ restart หน้าเว็บ (2026-12-27):** nginx หา IP ของ `api` ใหม่ทุก 5 วินาที สร้าง container ของ API ใหม่จนได้ IP อื่น 2 ครั้ง หน้าเว็บกลับมาใช้ได้ทันที (config เดิมตอบ 502 ค้าง)
 - **Image ของ MinIO:** `minio/minio` และ `minio/mc` ถูกถอดจาก Docker Hub แล้ว จึงใช้ fork ของ Pigsty (`pgsty/minio`, `pgsty/mc`) แทน รุ่นที่ยังใช้ชื่อ MinIO หยุดที่ 2026-08-04 ถ้าต้องการแพตช์ใหม่ให้ย้ายไป `pgsty/silo`
 - **Load Benchmark (2026-12-24):** `loadtest/run_local_benchmark.py` วัดได้ **146.5 RPS (P95 155.71 ms)** และ **8 concurrent jobs avg RTF = 0.233x**

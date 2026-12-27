@@ -43,7 +43,7 @@ Convert PDF documents and study notes into natural-sounding Thai **Solo Explaine
 
 ## Evidence on Hand
 
-- **Backend Static & Automated Suite (2026-12-27):** `ruff check app tests` (0 errors); `pytest -v` (**139/139 passed**, 7 of them against a real PostgreSQL 16, covering Phase 1–4: Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
+- **Backend Static & Automated Suite (2026-12-27):** `ruff check app tests` (0 errors); `pytest -v` (**144/144 passed**, 7 of them against a real PostgreSQL 16, covering Phase 1–4: Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
 - **Frontend Verification (2026-12-27):** `tsc --noEmit` (0 errors), `vitest run` (**17/17 passed**), `vite build` (clean production bundle).
 - **Docker Config Check (2026-12-27):** `docker compose config -q` (exit code 0) and `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` (exit code 0).
 - **Concurrent Load Benchmark (2026-12-24):** `loadtest/run_local_benchmark.py` — **146.5 RPS** (`P95 = 155.71 ms`) on `/api/preprocess/preview`; 8 concurrent Duo/Solo + Active Recall jobs produced **278.72s** audio in **18.96s** (**avg RTF = 0.233x**, **14.7 audio-min/wall-min**).

@@ -176,7 +176,7 @@ async def test_worker_serves_its_own_metrics(tmp_path, monkeypatch: pytest.Monke
     settings = Settings(data_dir=tmp_path, worker_metrics_port=port)
     monkeypatch.setattr(worker, "get_settings", lambda: settings)
 
-    await worker.startup({})
+    await worker.startup({"redis": None})
 
     metrics = httpx.get(f"http://127.0.0.1:{port}/metrics", trust_env=False).text
     # Present before any job ran, or rate() misses the first one.
@@ -197,7 +197,7 @@ async def test_worker_runs_without_metrics_when_the_port_is_taken(
 
     monkeypatch.setattr(worker, "start_http_server", _port_taken)
     monkeypatch.setattr(worker, "get_settings", lambda: Settings(data_dir=tmp_path))
-    ctx: dict = {}
+    ctx: dict = {"redis": None}
 
     await worker.startup(ctx)
 

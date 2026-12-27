@@ -13,7 +13,7 @@
 - **Decision:** ออกแบบ `JobQueueManager` (`backend/app/queue.py`) ให้รองรับ 2 โหมดผ่านตัวแปรสภาพแวดล้อม `QUEUE_BACKEND`:
   - `local` (default สำหรับ dev): ใช้ in-process `asyncio.Queue` worker pool เริ่มต้นใน FastAPI lifespan
   - `redis` (default ใน `docker-compose.yml`): ส่งงานผ่าน `arq` เข้า Redis ให้ container `text-worker` เขียนสคริปต์ แล้วส่งต่อให้ `audio-worker` ทำเสียง (หรือ `arq app.worker.WorkerSettings` ทำทั้งสองคิวในโปรเซสเดียว)
-  - อัปเดตความคืบหน้าผ่าน Server-Sent Events (`/api/jobs/{id}/events`) โดยใช้ in-memory subscriber ควบคู่กับ periodic DB check เพื่อให้ทำงานได้ทั้งแบบโปรเซสเดียวและแบบ multi-container
+  - อัปเดตความคืบหน้าผ่าน Server-Sent Events (`/api/jobs/{id}/events`) โดยใช้ in-memory subscriber ในโหมด `redis` worker ส่ง event ผ่าน Redis Pub/Sub (`podthai:events`) แล้ว API แจกต่อให้ subscriber ชุดเดียวกัน ถ้าเงียบเกิน 5 วินาที stream จะเช็กฐานข้อมูลเอง เพราะ Pub/Sub ไม่รับประกันว่า event จะถึง
 - **Consequences:** รันบนเครื่องด้วยคำสั่งเดียวโดยไม่ต้องลง Redis และสเกลออกเป็น API + Multiple Workers ใน Docker/Cloud ได้โดยไม่แก้โค้ด business logic
 
 ---

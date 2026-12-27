@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 from collections import defaultdict
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,6 +77,8 @@ class JobStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = defaultdict(set)
+        # Set by the workers, whose progress is watched in another process.
+        self.publish: Callable[[dict[str, Any]], Awaitable[None]] | None = None
 
     @asynccontextmanager
     async def _connect(self) -> AsyncIterator[aiosqlite.Connection]:
@@ -131,8 +133,8 @@ class JobStore:
             if not subs:
                 self._subscribers.pop(job_id, None)
 
-    def _broadcast(self, job_id: str, payload: dict[str, Any]) -> None:
-        for q in list(self._subscribers.get(job_id, ())):
+    def broadcast(self, payload: dict[str, Any]) -> None:
+        for q in list(self._subscribers.get(payload["job_id"], ())):
             try:
                 q.put_nowait(payload)
             except asyncio.QueueFull:
@@ -249,16 +251,16 @@ class JobStore:
         values.append(job_id)
         await self._execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id = ?", values)
 
-        self._broadcast(
-            job_id,
-            {
-                "job_id": job_id,
-                "status": status.value,
-                "progress": clamped,
-                "stage_message": stage_message,
-                "error": error,
-            },
-        )
+        event = {
+            "job_id": job_id,
+            "status": status.value,
+            "progress": clamped,
+            "stage_message": stage_message,
+            "error": error,
+        }
+        self.broadcast(event)
+        if self.publish:
+            await self.publish(event)
 
     async def fail_unfinished_jobs(self, *, stage_message: str, error: str) -> int:
         """Close every queued or running job. Only safe while nothing else is processing jobs."""

@@ -17,9 +17,10 @@ timestamps, Thai TTS text normalization, and production DevOps observability.
 - `backend/app/services/text_stage.py` & `pipeline.py` — The two halves of a job. `run_text_stage` extracts, cleans, writes the script and saves it with the job. `run_audio_stage` in `pipeline.py` reads it back from the database, then does TTS, FFmpeg and upload; `run_resynthesize_pipeline` (edited scripts) is there too. The stages share nothing but the job's row, because they may run on different machines.
 - `backend/app/services/script_export.py` — Renders the `.md` / `.json` script download from the database; no script file is kept on disk.
 - `backend/app/queue.py` & `backend/app/worker.py` — Dual-mode queue (`local` in-process `asyncio.Queue` for dev, both stages in one process; `redis` ARQ pool + worker containers for Docker/production). `TextWorkerSettings` reads `podthai:text` and passes only the job ID on to `podthai:audio`, which `AudioWorkerSettings` reads; edited scripts go straight to `podthai:audio`; `WorkerSettings` serves both queues in one process. A failed audio stage raises ARQ's `Retry` (`MAX_TRIES`), and the job is not marked failed before the last try. Each worker serves its own `/metrics` on `WORKER_METRICS_PORT` (9100, inside the Docker network only); give new metric labels a starting 0 in `metrics.py`, or `rate()` misses their first job.
+- `backend/app/events.py` — Live progress between processes. Workers publish each `update_progress` to the Redis channel `podthai:events` after the database write; the API reads it over one connection and hands it to its SSE streams. Pub/Sub can lose events, so each stream also checks the database when nothing has arrived for `PROGRESS_CHECK_SEC`. Publishing must never fail or stall a job.
 - `backend/app/database.py` & `database_pg.py` — Job + pronunciation dictionary store & in-process SSE event broadcaster. `create_job_store` picks SQLite (WAL mode, the default) or PostgreSQL (`DATABASE_URL`, `asyncpg` pool). Both run the same queries, written with `?` placeholders in `database.py`; a new column goes into `_SCHEMA_SQL` there and into `schema_pg.sql`.
 - `frontend/src/` — React 19 + TypeScript (strict) + Vite + Tailwind CSS v4 studio UI (`PodcastPlayer`, `TranscriptView`, `PipelineStepper`, `PreprocessInspector` + Pronunciation Dictionary, `MetricsPanel`, `LibraryPanel` + Private RSS Feed).
-- `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/` (Terraform, Caddyfile), `backend/fly.toml` (deploy from `backend/`), `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack.
+- `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/` (Terraform, Caddyfile), `backend/fly.toml` (deploy from `backend/`), `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack. Alert rules are in `monitoring/prometheus/alerts.yml`, with tests beside them.
 
 ## Essential Invariants (Do Not Break)
 
@@ -52,6 +53,9 @@ npm run build
 # Docker Compose syntax check
 cd ..
 docker compose config -q
+
+# Prometheus config + alert rule tests (after changing monitoring/prometheus)
+docker run --rm -v "${PWD}/monitoring/prometheus:/rules:ro" -w /rules --entrypoint sh prom/prometheus:v2.55.1 -c "promtool check config prometheus.yml && promtool test rules alerts_test.yml"
 
 # Local dev servers (Backend :8000 + Frontend :5173)
 .\scripts\dev.ps1

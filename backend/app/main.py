@@ -58,6 +58,8 @@ from app.storage import S3ObjectStorage, StorageUnavailable, create_input_storag
 
 logger = logging.getLogger(__name__)
 
+PROGRESS_CHECK_SEC = 5  # how often an SSE stream looks in the database, in case an event got lost
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
@@ -459,8 +461,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if pending["status"] in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                         break
                     try:
-                        # Prefer direct in-process broadcast payload without re-querying the database
-                        pending = await asyncio.wait_for(q.get(), timeout=0.6)
+                        pending = await asyncio.wait_for(q.get(), timeout=PROGRESS_CHECK_SEC)
                     except TimeoutError:
                         yield ": keepalive\n\n"
                         pending = await store.get_job_progress(job_id)

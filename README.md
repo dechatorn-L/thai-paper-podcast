@@ -27,7 +27,7 @@
    - **Private RSS 2.0 + iTunes Podcast Feed (`/api/rss.xml` และ `/api/rss/{token}.xml`):** คัดลอกลิงก์ไปเปิดฟังตอนที่สร้างไว้ใน Apple Podcasts / Pocket Casts / AntennaPod บนมือถือได้ทันที
 6. **Production Cloud, Observability & DevOps Stack**
    - Dual-Mode Queue (`local` / `redis` ARQ), Pluggable Object Storage (`local` / S3-compatible **MinIO / Cloudflare R2 / GCS** ลงชื่อคำขอด้วย SigV4 และให้ API สตรีมเสียงจาก bucket ส่วนตัว), ฐานข้อมูล SQLite (ค่าเริ่มต้น) หรือ PostgreSQL เมื่อตั้ง `DATABASE_URL`
-   - **Prometheus + Grafana Dashboard** (`docker-compose.observability.yml`) แสดง P95 Stage Latency, RTF P50/P95, Active Jobs, OCR Pages, และ LLM/TTS Fallback Rate
+   - **Prometheus + Grafana Dashboard** (`docker-compose.observability.yml`) แสดง P95 Stage Latency, RTF P50/P95, Active Jobs, OCR Pages, และ LLM/TTS Fallback Rate พร้อม Prometheus alert 4 กฎ
    - **IaC & Cloud Deploy Ready:** Terraform Cloud Run + GCS (`infra/terraform/`), Fly.io (`backend/fly.toml`), VPS Caddy Auto-HTTPS (`infra/vps/Caddyfile`), GitHub Actions CI (พร้อม Audio/RTF Regression Gate) และ CD (`cd.yml`)
 
 ---
@@ -54,6 +54,7 @@ flowchart LR
     P3 -->|script| S["SQLite/PostgreSQL + Local/S3 (MinIO/R2) Storage"]
     P5 --> S
     API -->|GET /metrics| PM["Prometheus (:9090) -> Grafana (:3000)"]
+    TW & AW -->|progress events| R["Redis Pub/Sub"] --> API
     TW -->|:9100/metrics| PM
     AW -->|:9100/metrics| PM
 ```
@@ -105,6 +106,8 @@ Core Stack เก็บข้อมูลใน SQLite ถ้าไม่ได�
 งานหนึ่งตอนผ่าน worker สองตัว `text-worker` อ่านเอกสารและเขียนสคริปต์ แล้วส่งต่อให้ `audio-worker` สังเคราะห์เสียง ถ้าเสียงล้มเหลว ระบบลองใหม่ให้เองรวมไม่เกิน 3 ครั้งโดยไม่เรียก LLM ซ้ำ เพิ่มจำนวนแยกกันได้ เช่น `--scale audio-worker=2` ถ้ารันเองนอก Docker และอยากใช้โปรเซสเดียว `arq app.worker.WorkerSettings` ทำทั้งสองคิว
 
 ใน stack เต็ม API กับ worker ไม่แชร์ดิสก์กัน PDF ที่อัปโหลดพักอยู่ใน MinIO จนเขียนสคริปต์เสร็จแล้วถูกลบ จึงแยก worker ไปรันอีกเครื่องได้ถ้าทุกเครื่องต่อ Redis, PostgreSQL และ S3 ชุดเดียวกัน (ต้องใช้ Docker Compose 2.24 ขึ้นไป)
+
+Prometheus มี alert 4 กฎ ดูได้ที่ `http://localhost:9090/alerts` คือ API หรือ worker หายไปเกิน 1 นาที, งานล้มเหลวเกิน 20%, สร้างเสียงช้ากว่าเวลาฟังจริง และต้องใช้เสียงสำรองบ่อย ตอนนี้ยังไม่ส่งแจ้งเตือนออกไปไหน ถ้าอยากให้ส่งเข้าอีเมลหรือแชตต้องต่อ Alertmanager เพิ่ม
 
 Prometheus, Grafana และ MinIO เปิดได้จากเครื่องที่รัน Docker เท่านั้น ถ้ารันบน VPS ให้ต่อผ่าน SSH เช่น `ssh -L 3000:localhost:3000 user@server`
 

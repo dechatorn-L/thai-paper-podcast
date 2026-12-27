@@ -13,6 +13,7 @@ from arq.connections import ArqRedis, RedisSettings
 
 from app.config import Settings
 from app.database import JobStore
+from app.events import relay_progress
 from app.models import GenerationConfig, ScriptTurn
 from app.services.pipeline import run_audio_stage, run_resynthesize_pipeline
 from app.services.text_stage import run_text_stage
@@ -51,12 +52,14 @@ class JobQueueManager:
         self.store = store
         self._local_queue: asyncio.Queue[_LocalTask] = asyncio.Queue()
         self._workers: list[asyncio.Task[None]] = []
+        self._relay: asyncio.Task[None] | None = None
         self._arq_pool: ArqRedis | None = None
 
     async def start(self) -> None:
         if self.settings.queue_backend == "redis":
             redis_settings = RedisSettings.from_dsn(self.settings.redis_url)
             self._arq_pool = await create_pool(redis_settings)
+            self._relay = asyncio.create_task(relay_progress(self._arq_pool, self.store.broadcast))
             logger.info("JobQueueManager started in REDIS/ARQ mode")  # REDIS_URL can hold a password
         else:
             # The in-memory queue died with the last process, and pasted text and BYOK keys are never
@@ -76,6 +79,10 @@ class JobQueueManager:
             )
 
     async def stop(self) -> None:
+        if self._relay is not None:
+            self._relay.cancel()
+            await asyncio.gather(self._relay, return_exceptions=True)
+            self._relay = None
         if self._arq_pool is not None:
             await self._arq_pool.aclose()
             self._arq_pool = None
