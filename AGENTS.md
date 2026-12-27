@@ -7,7 +7,7 @@ timestamps, Thai TTS text normalization, and production DevOps observability.
 ## Architecture & Source Map
 
 - `backend/app/main.py` — FastAPI REST API, Multi-PDF upload, Custom Pronunciation CRUD, TTS engine and voice catalogs, Private RSS 2.0 feed, SSE event stream (`/api/jobs/{id}/events`), static/S3 audio downloads, `/health`, `/ready`, `/metrics`.
-- `backend/app/access.py` — Optional HTTP Basic password for the whole app (`APP_PASSWORD`); `/health`, `/ready` and `/metrics` stay open, and `RSS_FEED_TOKEN` opens only the feed and its audio.
+- `backend/app/access.py` — Optional HTTP Basic password for the whole app (`APP_PASSWORD`); `/health` and `/ready` stay open, `/metrics` only to requests without `X-Forwarded-For` (Prometheus inside the Docker network), and `RSS_FEED_TOKEN` opens only the feed and its audio.
 - `backend/app/services/pdf_extractor.py` & `ocr_service.py` — PyMuPDF text extraction, repeated header/footer stripping, Multi-PDF comparative extraction, and Scanned PDF OCR fallback (BYOK Gemini/OpenAI Vision + Tesseract CLI).
 - `backend/app/services/thai_text_engine.py` — Clean-room open-source Thai PDF artifact repair, Custom Pronunciation Dictionary application, Protected-Span detector (stack-based balanced brackets, formulas, numbers, URLs, tech terms), Thai speech normalization, and boundary-safe smart chunker.
 - `backend/app/services/script_generator.py` — Solo, 2-Host, Multi-Paper Comparative, and Active Recall Quiz script generator supporting Gemini REST, OpenAI-compatible REST (BYOK), and Smart Local Extractive fallback.
@@ -20,7 +20,8 @@ timestamps, Thai TTS text normalization, and production DevOps observability.
 - `backend/app/events.py` — Live progress between processes. Workers publish each `update_progress` to the Redis channel `podthai:events` after the database write; the API reads it over one connection and hands it to its SSE streams. Pub/Sub can lose events, so each stream also checks the database when nothing has arrived for `PROGRESS_CHECK_SEC`. Publishing must never fail or stall a job.
 - `backend/app/database.py` & `database_pg.py` — Job + pronunciation dictionary store & in-process SSE event broadcaster. `create_job_store` picks SQLite (WAL mode, the default) or PostgreSQL (`DATABASE_URL`, `asyncpg` pool). Both run the same queries, written with `?` placeholders in `database.py`; a new column goes into `_SCHEMA_SQL` there and into `schema_pg.sql`.
 - `frontend/src/` — React 19 + TypeScript (strict) + Vite + Tailwind CSS v4 studio UI (`PodcastPlayer`, `TranscriptView`, `PipelineStepper`, `PreprocessInspector` + Pronunciation Dictionary, `MetricsPanel`, `LibraryPanel` + Private RSS Feed).
-- `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/` (Terraform, Caddyfile), `backend/fly.toml` (deploy from `backend/`), `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack. Alert rules are in `monitoring/prometheus/alerts.yml`, with tests beside them.
+- `docker-compose.vps.yml` & `infra/vps/Caddyfile` — Public server on one VM ([docs/deploy-azure.md](./docs/deploy-azure.md)): only Caddy publishes ports to the internet. It turns on `MAX_JOBS_PER_HOUR_PER_IP` (counted in Redis, or in memory with the `local` queue) and `MAX_PDF_PAGES`, both off by default. A new endpoint that starts a job must call `_use_job_quota`.
+- `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/terraform/`, `backend/fly.toml` (deploy from `backend/`), `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack. Alert rules are in `monitoring/prometheus/alerts.yml`, with tests beside them.
 
 ## Essential Invariants (Do Not Break)
 
@@ -43,6 +44,7 @@ cd backend
 # The PostgreSQL tests are skipped unless TEST_DATABASE_URL is set (CI sets it). To run them here:
 #   docker run -d --rm --name podthai-test-pg -e POSTGRES_PASSWORD=test-only -p 127.0.0.1:55432:5432 postgres:16-alpine
 #   $env:TEST_DATABASE_URL = "postgresql://postgres:test-only@127.0.0.1:55432/postgres"
+# One quota test needs Redis in the same way: TEST_REDIS_URL, for example "redis://127.0.0.1:56379/0"
 
 # Frontend typecheck + unit tests + production build
 cd frontend

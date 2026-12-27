@@ -205,9 +205,9 @@ flowchart LR
 - [x] เพิ่ม unit/integration tests ครอบคลุมทุกส่วนที่แก้ และรัน `k6` ทดสอบโหลดบน Docker stack
 
 ### รอบที่ 3: Cloud Deploy, ป้องกัน Public Demo และสรุปหลักฐาน Portfolio (1 ถึง 2 วัน)
-- [ ] ทำ **งานที่ 6**: เพิ่ม Rate Limiting + แก้ Nginx dynamic upstream / Terraform secrets
-- [ ] Deploy ขึ้น Cloud จริง (เลือก 1 เส้นทางหลัก เช่น VPS + Docker Compose + Caddy หรือ Fly.io + Neon + Upstash + R2 หรือ GCP Cloud Run)
-- [ ] ถ่ายภาพหลักฐาน Grafana, MinIO, Architecture และอัปเดต `README.md` + `docs/roadmap.md`
+- [x] ทำ **งานที่ 6** ส่วนโค้ด: จำกัดงานต่อ IP และจำนวนหน้า PDF, `docker-compose.vps.yml` กับ Caddy และ[คู่มือ deploy](./deploy-azure.md) (เลือก Azure VM แล้ว จึงไม่แก้ Terraform ของ Cloud Run)
+- [ ] Deploy ขึ้น Azure VM จริง (พักไว้ จะเปิดตอนใส่ผลงานในพอร์ตเพื่อไม่ให้เสียเงินก่อน ขั้นตอนพร้อมแล้วใน[คู่มือ](./deploy-azure.md))
+- [x] ถ่ายภาพหลักฐาน Studio, Grafana, MinIO ปรับแผนภาพ Architecture และอัปเดต `README.md` + `docs/roadmap.md`
 
 ## 4. แนวทางต่อยอดหลังปิดเฟส 5 (เชื่อมข้ามโปรเจกต์)
 

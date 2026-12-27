@@ -25,6 +25,10 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - "6379:6379"
     steps:
       - uses: actions/checkout@v4
 
@@ -45,6 +49,7 @@ jobs:
       - name: Run Pytest Suite
         env:
           TEST_DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/postgres
+          TEST_REDIS_URL: redis://localhost:6379/0
         run: .venv/bin/pytest -v
 
       - name: Run Audio/RTF Regression Gate
@@ -94,14 +99,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate docker-compose.yml & observability stack
+      - name: Validate the Compose files, the Caddyfile & which ports a VM opens
         env:
           S3_ACCESS_KEY_ID: ci-only
           S3_SECRET_ACCESS_KEY: ci-only-secret
           GRAFANA_PASSWORD: ci-only
+          APP_PASSWORD: ci-only
+          POSTGRES_PASSWORD: ci-only
+          PODTHAI_DOMAIN: localhost
         run: |
           docker compose config -q
           docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q
+          vps="docker compose -f docker-compose.yml -f docker-compose.observability.yml -f docker-compose.vps.yml"
+          $vps run --rm --no-deps caddy caddy validate --config /etc/caddy/Caddyfile
+          test "$($vps config --format json | jq -r '[.services[].ports[]? | select(.host_ip != "127.0.0.1") | .published] | unique | join(",")')" = "443,80"
 
       - name: Check Prometheus config & test alert rules
         run: >

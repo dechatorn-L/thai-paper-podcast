@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import secrets
+import time
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 TEXT_QUEUE = "podthai:text"  # the only queue that ever carries a user's API key, and only half of it
 AUDIO_QUEUE = "podthai:audio"
+QUOTA_WINDOW_SEC = 3600
 
 
 def hide_key(key: str) -> tuple[str, bytes]:
@@ -54,6 +57,7 @@ class JobQueueManager:
         self._workers: list[asyncio.Task[None]] = []
         self._relay: asyncio.Task[None] | None = None
         self._arq_pool: ArqRedis | None = None
+        self._submissions: dict[str, tuple[int, float]] = {}  # client: (jobs, end of its hour)
 
     async def start(self) -> None:
         if self.settings.queue_backend == "redis":
@@ -102,6 +106,21 @@ class JobQueueManager:
             except Exception:
                 return False
         return len(self._workers) > 0
+
+    async def count_submission(self, client: str) -> tuple[int, int]:
+        """Count one job for this client. Returns its jobs this hour and the seconds until a new hour starts."""
+        if self._arq_pool is not None:
+            key = f"podthai:jobs-from:{client}"
+            async with self._arq_pool.pipeline(transaction=True) as pipe:
+                pipe.set(key, 0, ex=QUOTA_WINDOW_SEC, nx=True).incr(key).ttl(key)
+                _, jobs, seconds_left = await pipe.execute()
+            return jobs, seconds_left
+
+        now = time.monotonic()
+        self._submissions = {c: seen for c, seen in self._submissions.items() if seen[1] > now}
+        jobs, ends = self._submissions.get(client, (0, now + QUOTA_WINDOW_SEC))
+        self._submissions[client] = (jobs + 1, ends)
+        return jobs + 1, math.ceil(ends - now)
 
     async def _local_worker_loop(self, worker_id: int) -> None:
         logger.debug("Local worker %d ready", worker_id)

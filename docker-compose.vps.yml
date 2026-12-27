@@ -1,0 +1,39 @@
+# Public server on one VM: Caddy's HTTPS ports are the only ones open to the internet.
+# Set COMPOSE_FILE in .env as docs/deploy-azure.md shows, so that every `docker compose` command includes this
+# file. Without it, ports 8000 and 8080 are open again and skip HTTPS.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      PODTHAI_DOMAIN: ${PODTHAI_DOMAIN:?set PODTHAI_DOMAIN in .env, for example podthai.me}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./infra/vps/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # certificates: losing them can run into the issuer's weekly limit
+    depends_on:
+      - frontend
+
+  frontend:
+    ports: !reset []
+
+  api:
+    ports: !reset []
+    environment:
+      APP_PASSWORD: ${APP_PASSWORD:?set a long APP_PASSWORD in .env}
+      PUBLIC_BASE_URL: https://${PODTHAI_DOMAIN}
+      MAX_JOBS_PER_HOUR_PER_IP: ${MAX_JOBS_PER_HOUR_PER_IP:-10}
+      MAX_PDF_PAGES: ${MAX_PDF_PAGES:-40}
+      # Docker's own networks (Caddy and nginx), so that the limit counts visitors and not the proxy
+      FORWARDED_ALLOW_IPS: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+
+  postgres:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env (letters and digits only)}
+
+volumes:
+  caddy_data:

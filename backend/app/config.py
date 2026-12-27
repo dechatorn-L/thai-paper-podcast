@@ -83,6 +83,8 @@ class Settings(BaseSettings):
     max_upload_mb: int = 20
     max_multi_pdf_files: int = 5
     max_input_chars: int = 120_000
+    max_pdf_pages: int = 0  # per file, 0 = no limit
+    max_jobs_per_hour_per_ip: int = 0  # 0 = no limit
 
     @property
     def cors_origin_list(self) -> list[str]:

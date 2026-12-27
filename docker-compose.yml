@@ -58,6 +58,8 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
       RSS_FEED_TOKEN: ${RSS_FEED_TOKEN:-}
       APP_PASSWORD: ${APP_PASSWORD:-}
+      MAX_JOBS_PER_HOUR_PER_IP: ${MAX_JOBS_PER_HOUR_PER_IP:-0}
+      MAX_PDF_PAGES: ${MAX_PDF_PAGES:-0}
       LLM_ALLOWED_ORIGINS: ${LLM_ALLOWED_ORIGINS:-https://api.openai.com,https://api.groq.com,https://openrouter.ai}
     ports:
       - "8000:8000"
