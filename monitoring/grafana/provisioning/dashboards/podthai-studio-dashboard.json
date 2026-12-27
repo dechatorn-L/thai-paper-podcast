@@ -21,6 +21,7 @@
       "title": "Total Jobs Completed",
       "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } },
       "targets": [{ "expr": "sum(podcast_jobs_completed_total{status=\"completed\"})", "refId": "A" }]
     },
     {
@@ -42,6 +43,7 @@
       "title": "OCR Scanned Pages Processed",
       "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": { "defaults": { "color": { "mode": "fixed", "fixedColor": "green" } } },
       "targets": [{ "expr": "sum(podcast_ocr_pages_total)", "refId": "A" }]
     },
     {

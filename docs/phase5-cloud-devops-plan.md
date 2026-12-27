@@ -202,7 +202,7 @@ flowchart LR
 - [x] ทำ **งานที่ 3**: เก็บ input PDF ลง S3/MinIO และให้ `/api/jobs/{id}/script` สร้างไฟล์จาก DB ได้
 - [x] ทำ **งานที่ 4**: แยก `text-worker` กับ `audio-worker` และแยกคิว `podthai:text` / `podthai:audio`
 - [x] ทำ **งานที่ 5**: เพิ่ม Redis Pub/Sub สำหรับ SSE และเพิ่ม `monitoring/prometheus/alerts.yml`
-- [ ] เพิ่ม unit/integration tests ครอบคลุมทุกส่วนที่แก้ และรัน `k6` ทดสอบโหลดบน Docker stack
+- [x] เพิ่ม unit/integration tests ครอบคลุมทุกส่วนที่แก้ และรัน `k6` ทดสอบโหลดบน Docker stack
 
 ### รอบที่ 3: Cloud Deploy, ป้องกัน Public Demo และสรุปหลักฐาน Portfolio (1 ถึง 2 วัน)
 - [ ] ทำ **งานที่ 6**: เพิ่ม Rate Limiting + แก้ Nginx dynamic upstream / Terraform secrets

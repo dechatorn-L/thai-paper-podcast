@@ -131,9 +131,37 @@ Prometheus, Grafana และ MinIO เปิดได้จากเครื�
 
 ## ผลการทดสอบโหลดและประมาณการต้นทุน (Load Testing & Cost Report)
 
-รันทดสอบจริงด้วย `backend\.venv\Scripts\python.exe loadtest\run_local_benchmark.py` (พร้อมสคริปต์ [loadtest/k6-script.js](./loadtest/k6-script.js) และ [loadtest/locustfile.py](./loadtest/locustfile.py)):
+ทดสอบสองแบบ คือ stack เต็มบน Docker ด้วย [loadtest/k6-script.js](./loadtest/k6-script.js) และ API เดี่ยวด้วย `backend\.venv\Scripts\python.exe loadtest\run_local_benchmark.py` ส่วน [loadtest/locustfile.py](./loadtest/locustfile.py) มีให้ใช้แทน `k6` ได้
 
-### 1. Throughput & Latency Benchmark (Measured 2026-12-24)
+### 1. Stack เต็มบน Docker ด้วย k6 (Measured 2026-12-27)
+
+ยิงผ่าน nginx เข้า API, Redis, PostgreSQL, MinIO และ worker จริง ไต่จาก 1 ถึง 25 ผู้ใช้พร้อมกันใน 40 วินาที ใช้เสียง mock จึงไม่รวมเวลารอบริการเสียงของ Edge เครื่องทดสอบคือ Ryzen 7 5800H (16 threads) ซึ่งรัน `k6` ไปพร้อมกันด้วย
+
+```powershell
+k6 run -e BASE_URL=http://localhost:8080 loadtest/k6-script.js
+```
+
+| คำขอ | จำนวน | ล้มเหลว | P50 | P95 | P99 |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| ทั้งหมด (92 คำขอต่อวินาที) | 3,714 | **0** | 3.33 ms | **10.57 ms** | 22.98 ms |
+| `POST /api/preprocess/preview` | 1,685 | 0 | 4.30 ms | **12.50 ms** | 24.13 ms |
+| `POST /api/jobs/text` | 344 | 0 | 6.06 ms | **20.83 ms** | 31.42 ms |
+
+สคริปต์เว้น 0.3 วินาทีต่อรอบ ตัวเลข 92 คำขอต่อวินาทีจึงเป็นโหลดที่ส่งเข้าไป ไม่ใช่เพดานของระบบ
+
+งานเข้ามาเร็วกว่าที่ worker ทำทัน จึงวัดต่อว่าไล่คิวได้เร็วแค่ไหนเมื่อเพิ่ม `audio-worker` ทั้ง 344 ตอน (เสียงเฉลี่ย 9.3 วินาที) เสร็จครบ ไม่มีงานหาย และ RTF เฉลี่ย 0.179x (สูงสุด 0.324x)
+
+| `audio-worker` | ตอนต่อนาที | เทียบกับ 1 ตัว |
+| :---: | :---: | :---: |
+| 1 | 80 | 1.0x |
+| 2 | 151 | 1.9x |
+| 4 | 215 | 2.7x |
+
+`audio-worker` หนึ่งตัวใช้ CPU ราว 4 cores พอเพิ่มเป็น 4 ตัว CPU ของเครื่องนี้น่าจะเต็มแล้ว ความเร็วจึงไม่เพิ่มตามจำนวน
+
+![Grafana ระหว่างทดสอบโหลด: งานสำเร็จครบ 345 ตอน (รวมงานทดสอบ 1 ตอน) ไม่มี fallback และ RTF ต่ำกว่า 1](./docs/assets/grafana-k6-load.png)
+
+### 2. API เดี่ยวและ `local` queue บนเครื่อง dev (Measured 2026-12-24)
 
 | Workload | Concurrency | Throughput / Volume | P50 Latency | P95 Latency | P99 / Avg RTF |
 | :--- | :---: | :--- | :---: | :---: | :---: |
@@ -141,7 +169,7 @@ Prometheus, Grafana และ MinIO เปิดได้จากเครื�
 | Async Podcast Pipeline (`duo`/`solo` + Active Recall, 8 jobs) | 4 workers | **278.72s audio** in 18.96s (**14.7x** wall-min) | Ingest 53.41 ms | — | **Avg RTF = 0.233x** (Max 0.310x) |
 | Live E2E `samples/demo-thai-ai-paper.pdf` (Edge-TTS + FFmpeg) | 1 job | **111.16s MP3** (2.67 MB, 13 SSE events) | — | — | **RTF = 0.623x** |
 
-### 2. ประมาณการต้นทุนต่อ 1,000 นาทีเสียงพอดแคสต์ (~150,000 คำไทย)
+### 3. ประมาณการต้นทุนต่อ 1,000 นาทีเสียงพอดแคสต์ (~150,000 คำไทย)
 
 | โหมดการทำงาน | Script Engine | TTS Engine | Storage & Compute | ต้นทุนโดยประมาณ / 1,000 นาทีเสียง |
 | :--- | :--- | :--- | :--- | :---: |
