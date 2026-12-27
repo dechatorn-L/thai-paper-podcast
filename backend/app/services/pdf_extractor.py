@@ -99,6 +99,14 @@ def _extract_raw_pages_sync(pdf_bytes: bytes) -> tuple[list[str], list[int], str
         doc.close()
 
 
+def count_pdf_pages(pdf_bytes: bytes) -> int:
+    try:
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+            return doc.page_count
+    except RuntimeError as exc:  # PyMuPDF's errors for damaged files
+        raise ValueError("Unreadable PDF file") from exc
+
+
 def _finalize_extracted_document(
     raw_pages: list[str],
     metadata_title: str | None,

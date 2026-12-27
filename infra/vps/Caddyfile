@@ -1,33 +1,8 @@
-# Automatic HTTPS reverse proxy for single-VPS Docker Compose deployment
-# Usage: caddy run --config infra/vps/Caddyfile
-
-{$PODTHAI_DOMAIN:localhost} {
-    encode gzip zstd
-
-    # Server-Sent Events (disable buffering)
-    handle /api/jobs/*/events {
-        reverse_proxy localhost:8000 {
-            flush_interval -1
-        }
-    }
-
-    handle /api/* {
-        reverse_proxy localhost:8000
-    }
-
-    handle /health {
-        reverse_proxy localhost:8000
-    }
-
-    handle /ready {
-        reverse_proxy localhost:8000
-    }
-
-    handle /metrics {
-        reverse_proxy localhost:8000
-    }
-
-    handle {
-        reverse_proxy localhost:8080
-    }
+# HTTPS for docker-compose.vps.yml. Caddy gets and renews the certificate by itself.
+{$PODTHAI_DOMAIN} {
+	encode
+	# nginx in the frontend container already sends /api and the probes to the API
+	reverse_proxy frontend:80 {
+		flush_interval -1 # live progress must not wait in a buffer
+	}
 }

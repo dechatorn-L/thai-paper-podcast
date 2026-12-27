@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import shutil
 import uuid
 from collections.abc import AsyncGenerator
@@ -49,6 +50,7 @@ from app.models import (
 )
 from app.queue import JobQueueManager
 from app.services.audio_stitcher import check_ffmpeg_available
+from app.services.pdf_extractor import count_pdf_pages
 from app.services.rss_generator import build_podcast_rss_xml
 from app.services.samples import SAMPLE_DOCUMENTS, VOICE_OPTIONS
 from app.services.script_export import render_script_json, render_script_markdown
@@ -141,7 +143,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _require_allowed_llm_url(config)
         return config
 
-    def _validate_pdf_bytes(filename: str, raw_bytes: bytes) -> None:
+    async def _use_job_quota(request: Request) -> None:
+        if not cfg.max_jobs_per_hour_per_ip:
+            return
+        # Behind a proxy this is the visitor's address only if FORWARDED_ALLOW_IPS names the proxy.
+        client = request.client.host if request.client else "unknown"
+        jobs, seconds_left = await queue.count_submission(client)
+        if jobs > cfg.max_jobs_per_hour_per_ip:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=(
+                    f"สร้างได้ไม่เกิน {cfg.max_jobs_per_hour_per_ip} ตอนต่อชั่วโมง "
+                    f"ลองใหม่ได้ในอีก {math.ceil(seconds_left / 60)} นาที"
+                ),
+                headers={"Retry-After": str(seconds_left)},
+            )
+
+    async def _validate_pdf_bytes(filename: str, raw_bytes: bytes) -> None:
         if not filename.lower().endswith(".pdf"):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -156,6 +174,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"ไฟล์ที่อัปโหลดไม่ใช่ไฟล์ PDF ที่ถูกต้อง ({filename})",
+            )
+        if not cfg.max_pdf_pages:
+            return
+        try:
+            pages = await asyncio.to_thread(count_pdf_pages, raw_bytes)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=f"เปิดไฟล์ PDF นี้ไม่ได้ ({filename})"
+            ) from exc
+        if pages > cfg.max_pdf_pages:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail=f"{filename} มี {pages} หน้า รับได้ไม่เกิน {cfg.max_pdf_pages} หน้าต่อไฟล์",
             )
 
     async def _render_rss_feed(
@@ -257,8 +288,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         status_code=status.HTTP_202_ACCEPTED,
         tags=["Podcast Jobs"],
     )
-    async def create_text_job(payload: CreateTextJobRequest) -> JobDetail:
+    async def create_text_job(request: Request, payload: CreateTextJobRequest) -> JobDetail:
         _require_allowed_llm_url(payload.config)
+        await _use_job_quota(request)
         job_id = uuid.uuid4().hex[:12]
         title = (payload.config.title or payload.source_name or "Thai Study Podcast").strip()[:140]
         # model_dump() automatically excludes llm_api_key (exclude=True)
@@ -291,13 +323,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tags=["Podcast Jobs"],
     )
     async def create_pdf_job(
+        request: Request,
         file: UploadFile = File(...),
         config_json: str = Form(default="{}"),
     ) -> JobDetail:
         filename = (file.filename or "document.pdf").strip()
         raw_bytes = await file.read()
-        _validate_pdf_bytes(filename, raw_bytes)
+        await _validate_pdf_bytes(filename, raw_bytes)
         gen_config = _parse_config_json(config_json)
+        await _use_job_quota(request)
 
         job_id = uuid.uuid4().hex[:12]
         await inputs.store_input(job_id, "source.pdf", raw_bytes)
@@ -331,6 +365,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tags=["Podcast Jobs"],
     )
     async def create_multi_pdf_job(
+        request: Request,
         files: list[UploadFile] = File(...),
         config_json: str = Form(default="{}"),
     ) -> JobDetail:
@@ -346,6 +381,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
         gen_config = _parse_config_json(config_json)
+        await _use_job_quota(request)
         job_id = uuid.uuid4().hex[:12]
 
         saved_paths: list[tuple[str, str]] = []
@@ -354,7 +390,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             for idx, upload in enumerate(files):
                 fname = (upload.filename or f"document_{idx + 1}.pdf").strip()
                 raw_bytes = await upload.read()
-                _validate_pdf_bytes(fname, raw_bytes)
+                await _validate_pdf_bytes(fname, raw_bytes)
                 stored_name = f"source_{idx + 1}.pdf"
                 await inputs.store_input(job_id, stored_name, raw_bytes)
                 saved_paths.append((fname, stored_name))
@@ -398,10 +434,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         status_code=status.HTTP_202_ACCEPTED,
         tags=["Podcast Jobs"],
     )
-    async def resynthesize_job(job_id: str, payload: ResynthesizeRequest) -> JobDetail:
+    async def resynthesize_job(
+        request: Request, job_id: str, payload: ResynthesizeRequest
+    ) -> JobDetail:
         existing = await store.get_job(job_id)
         if not existing:
             raise HTTPException(status_code=404, detail="ไม่พบงานพอดแคสต์ที่ระบุ")
+        await _use_job_quota(request)
 
         new_job_id = uuid.uuid4().hex[:12]
         new_title = (payload.title or f"{existing.title} (Edited)").strip()[:140]

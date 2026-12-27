@@ -15,7 +15,7 @@ from app.config import Settings
 
 logger = logging.getLogger(__name__)
 
-_OPEN_PATHS = {"/health", "/ready", "/metrics"}  # probes and Prometheus, no episode content
+_OPEN_PATHS = {"/health", "/ready"}  # probes, no episode content
 _FEED_PATH_RE = re.compile(r"/api/rss(\.xml|/[^/]+\.xml)")
 _AUDIO_PATH_RE = re.compile(r"/api/jobs/[^/]+/audio")
 
@@ -38,6 +38,9 @@ def _is_allowed(request: Request, cfg: Settings) -> bool:
     # Not request.url.path: that is rebuilt from the Host header, which the caller controls.
     path = request.scope["path"]
     if path in _OPEN_PATHS:
+        return True
+    # Prometheus asks the API directly. A request that came through a proxy is somebody outside.
+    if path == "/metrics" and "x-forwarded-for" not in request.headers:
         return True
     if same_secret(_basic_password(request.headers.get("authorization", "")), cfg.app_password):
         return True

@@ -2,6 +2,10 @@
 
 > แปลงสไลด์เรียน PDF (เดี่ยวหรือเปรียบเทียบหลายฉบับ), เปเปอร์วิจัย, PDF สแกนภาพ หรือโน้ตภาษาไทยปนอังกฤษ ให้เป็นพอดแคสต์เสียงภาษาไทยแบบ **เล่าคนเดียว (Solo)** หรือ **คุย 2 พิธีกร (2-Host Dialogue)** พร้อม **Microsoft Edge Neural TTS**, **พจนานุกรมคำอ่านเฉพาะทาง**, **Active Recall Quiz Mode**, **Private RSS 2.0 Feed**, **FFmpeg Loudness Mastering (-16 LUFS)** และชุด **Production DevOps (Redis/ARQ + MinIO/S3 + PostgreSQL + Prometheus/Grafana + Terraform + Load Tests + CI/CD)**
 
+![หน้า Studio เปิดตอนแบบ 2 พิธีกรยาว 4:48 นาที มีเครื่องเล่นเสียงและสคริปต์ที่ซิงก์เวลา](./docs/assets/studio-episode.png)
+
+ยังไม่มีเซิร์ฟเวอร์สาธารณะให้ลอง แต่รันครบทั้งระบบบนเครื่องตัวเองได้ด้วย Docker ตามหัวข้อ Quick Start
+
 ---
 
 ## จุดเด่นของระบบครบทั้ง 4 เฟส (Key Features)
@@ -34,30 +38,36 @@
 
 ## สถาปัตยกรรมระบบ (Architecture)
 
+![ภาพรวมของ stack เต็ม: เอกสารเข้าที่ FastAPI ผ่านคิวใน Redis ไปที่ text-worker ซึ่งเขียนสคริปต์ลง PostgreSQL จากนั้น audio-worker สร้างเสียงเก็บใน MinIO แล้ว API สตรีมกลับให้ผู้ใช้](./docs/assets/architecture-overview.png)
+
+ภาพนี้คือ stack เต็มแบบย่อ ([ต้นฉบับ HTML](./docs/assets/architecture-overview.html)) ส่วนแผนภาพถัดไปแสดงขั้นตอนใน worker แต่ละตัว ที่พัก PDF และเส้นทางตอนแก้สคริปต์แล้วสร้างเสียงใหม่
+
 ```mermaid
-flowchart LR
-    U["Web Studio (React 19 + Vite/Nginx)"] -->|Single/Multi-PDF / Text / BYOK| API["FastAPI Gateway (:8000)"]
-    U -->|RSS 2.0 Feed| POD["Podcast Apps (Apple / Pocket Casts)"]
-    API -->|Enqueue Job| Q1["Queue podthai:text (Redis + ARQ / Local Asyncio)"]
-    API -->|SSE /api/jobs/:id/events| U
+flowchart TB
+    U["Web Studio (React 19)"] --> W["nginx (:8080)<br/>บน VM อยู่หลัง Caddy"]
+    POD["Podcast Apps<br/>(Apple / Pocket Casts)"] -->|RSS 2.0| W
+    W <-->|"PDF, ข้อความ, SSE progress"| API["FastAPI Gateway (:8000)"]
+    API -->|job| Q1["Redis queue<br/>podthai:text"]
+    Q1 --> TW
     subgraph TW["text-worker"]
-        P1["1. PyMuPDF + Vision/Tesseract OCR"] --> P2["2. Thai Text Preprocessor + Custom Dictionary"]
-        P2 --> P3["3. Script Generator + Active Recall Quiz"]
+        direction LR
+        P1["1. PyMuPDF +<br/>Vision/Tesseract OCR"] --> P2["2. Thai Preprocessor +<br/>Custom Dictionary"] --> P3["3. Script Generator +<br/>Active Recall Quiz"]
     end
+    TW -->|job ID only| Q2["Redis queue<br/>podthai:audio"]
+    API -->|resynthesize| Q2
+    Q2 --> AW
     subgraph AW["audio-worker"]
-        P4["4. Pluggable TTS (Edge / Mock)"] --> P5["5. FFmpeg -16 LUFS + 3.5s Recall Pauses"]
+        direction LR
+        P4["4. TTS<br/>(Edge / Mock)"] --> P5["5. FFmpeg -16 LUFS +<br/>3.5s Recall Pauses"]
     end
-    Q1 --> P1
-    P3 -->|job ID only| Q2["Queue podthai:audio"]
-    API -->|Resynthesize| Q2
-    Q2 --> P4
-    P3 -->|script| S["SQLite/PostgreSQL + Local/S3 (MinIO/R2) Storage"]
-    P5 --> S
-    API -->|GET /metrics| PM["Prometheus (:9090) -> Grafana (:3000)"]
-    TW & AW -->|progress events| R["Redis Pub/Sub"] --> API
-    TW -->|:9100/metrics| PM
-    AW -->|:9100/metrics| PM
+    TW -->|script| DB[("PostgreSQL / SQLite")]
+    DB -->|script| AW
+    API -->|PDF| IN[("MinIO / S3<br/>inputs/ ลบเมื่อเขียนสคริปต์เสร็จ")]
+    IN --> TW
+    AW -->|.mp3| OUT[("MinIO / S3<br/>episodes/")]
 ```
+
+Worker ทั้งสองส่ง progress กลับไปที่ API ผ่าน Redis Pub/Sub และ Prometheus (:9090) เก็บ `/metrics` จาก API กับ worker ทุกตัวไปแสดงใน Grafana (:3000) ถ้ารันแบบ `local` ทุกขั้นทำในโปรเซสเดียวกับ API โดยไม่ต้องมี Redis และถ้าไม่ได้ตั้ง S3 ไฟล์จะเก็บในดิสก์แทน
 
 ---
 
@@ -107,24 +117,32 @@ Core Stack เก็บข้อมูลใน SQLite ถ้าไม่ได�
 
 ใน stack เต็ม API กับ worker ไม่แชร์ดิสก์กัน PDF ที่อัปโหลดพักอยู่ใน MinIO จนเขียนสคริปต์เสร็จแล้วถูกลบ จึงแยก worker ไปรันอีกเครื่องได้ถ้าทุกเครื่องต่อ Redis, PostgreSQL และ S3 ชุดเดียวกัน (ต้องใช้ Docker Compose 2.24 ขึ้นไป)
 
+![ไฟล์ podcast.mp3 ขนาด 6.6 MiB ของตอนในภาพแรก อยู่ใน bucket podthai-audio ที่ตั้งเป็น PRIVATE](./docs/assets/minio-episode.png)
+
+หน้าจอนี้ขึ้นชื่อ SILO เพราะใช้ MinIO รุ่นที่ Pigsty ดูแลต่อ หลัง image เดิมถูกถอดจาก Docker Hub
+
 Prometheus มี alert 4 กฎ ดูได้ที่ `http://localhost:9090/alerts` คือ API หรือ worker หายไปเกิน 1 นาที, งานล้มเหลวเกิน 20%, สร้างเสียงช้ากว่าเวลาฟังจริง และต้องใช้เสียงสำรองบ่อย ตอนนี้ยังไม่ส่งแจ้งเตือนออกไปไหน ถ้าอยากให้ส่งเข้าอีเมลหรือแชตต้องต่อ Alertmanager เพิ่ม
 
 Prometheus, Grafana และ MinIO เปิดได้จากเครื่องที่รัน Docker เท่านั้น ถ้ารันบน VPS ให้ต่อผ่าน SSH เช่น `ssh -L 3000:localhost:3000 user@server`
 
 ### ก่อนเปิดให้คนอื่นเข้าผ่านอินเทอร์เน็ต
 
+ถ้าใช้ `docker-compose.vps.yml` ตาม[คู่มือ Azure VM](./docs/deploy-azure.md) ไฟล์นั้นบังคับให้ตั้งรหัส เปิด HTTPS และตั้งขีดจำกัดให้แล้ว ถ้า deploy แบบอื่นต้องตั้งเอง
+
 - ตั้ง `APP_PASSWORD` เป็นรหัสยาวๆ เบราว์เซอร์จะถามรหัสก่อนใช้งาน (ชื่อผู้ใช้ใส่อะไรก็ได้) ถ้าเว้นว่าง ใครก็ดู ฟัง และลบตอนได้
 - ใช้ผ่าน HTTPS เท่านั้น เพราะรหัสถูกส่งไปกับทุกคำขอ
 - ถ้าจะฟังผ่านแอปพอดแคสต์ ให้ตั้ง `RSS_FEED_TOKEN` ด้วย ลิงก์ฟีดที่มี token เปิดฟีดและเสียงได้โดยไม่ต้องใส่รหัส จึงไม่ควรส่งต่อให้คนอื่น
 - ใน Docker ผู้ใช้ตั้ง Base URL ของ LLM ได้เฉพาะที่อยู่ใน `LLM_ALLOWED_ORIGINS` ถ้าจะใช้ Ollama ให้เพิ่ม `http://host.docker.internal:11434`
-- `/health`, `/ready` และ `/metrics` ไม่ถามรหัส เพราะใช้ตรวจสถานะระบบ และไม่มีเนื้อหาของตอน
+- `/health` และ `/ready` ไม่ถามรหัส เพราะใช้ตรวจสถานะระบบ และไม่มีเนื้อหาของตอน ส่วน `/metrics` ถามรหัสเมื่อคำขอผ่าน proxy ที่ใส่ `X-Forwarded-For` มา Prometheus ในเครือข่ายเดียวกันจึงอ่านได้ตามเดิม
+- ตั้ง `MAX_JOBS_PER_HOUR_PER_IP` กับ `MAX_PDF_PAGES` เพื่อกันคนส่งงานจนเครื่องไม่ไหว ค่าเริ่มต้นคือไม่จำกัด ถ้าอยู่หลัง proxy ต้องตั้ง `FORWARDED_ALLOW_IPS` เป็นที่อยู่ของ proxy ด้วย ไม่งั้นทุกคนจะถูกนับรวมเป็น IP เดียว
 - เว้น `S3_PUBLIC_BASE_URL` ว่างไว้ API จะส่งเสียงจาก S3 ให้เองและ bucket เป็นส่วนตัวได้ ถ้าตั้งค่านี้ ผู้ฟังจะถูกส่งไปที่ bucket โดยตรงโดยไม่ผ่าน `APP_PASSWORD` และให้เปิดสาธารณะเฉพาะโฟลเดอร์ `episodes/` เพราะ `inputs/` เก็บ PDF ของผู้ใช้จนกว่าจะเขียนสคริปต์เสร็จ
 
-### Deploy ขึ้น Fly.io หรือ Cloud Run
+### Deploy
 
+- **Azure VM (เส้นทางหลัก):** รันทั้ง stack บนเครื่องเดียวหลัง Caddy ที่ทำ HTTPS ให้ ดูขั้นตอนใน [docs/deploy-azure.md](./docs/deploy-azure.md) ทดสอบชุดนี้บน Docker ในเครื่องแล้ว แต่ยังไม่ได้เปิดบน Azure จริง
 - Fly.io: ตั้งรหัสด้วย `fly secrets set APP_PASSWORD=<รหัสยาวๆ>` แล้วสั่ง `fly deploy` จากโฟลเดอร์ `backend/` ไม่ใช่จากโฟลเดอร์หลัก ไฟล์นี้ deploy เฉพาะ API ยังไม่มีหน้าเว็บ
 - Cloud Run: ใช้ไฟล์ใน `infra/terraform/` ไฟล์นี้ยังไม่ได้ส่ง `DATABASE_URL` ให้ API ฐานข้อมูลจึงยังเป็น SQLite ในเครื่องที่รัน และรายการตอนหายเมื่อเครื่องรีสตาร์ตหรือ deploy ใหม่ ตอนนี้ยังใช้จริงไม่ได้ครบ เพราะหน้าเว็บยังต่อกับ API ไม่ได้และยังไม่ได้ใส่คีย์ S3 (งานที่ 6 ใน [แผนเฟส 5](./docs/phase5-cloud-devops-plan.md))
-- ทั้งสองแบบเปิดเครื่องไว้หนึ่งเครื่องตลอดเวลา เพราะงานสร้างเสียงทำอยู่ในโปรเซสเดียวกับ API ถ้าเครื่องดับตอนไม่มีคนเข้า งานจะหยุดกลางทาง จึงมีค่าใช้จ่ายแม้ไม่มีคนใช้
+- Fly.io กับ Cloud Run เปิดเครื่องไว้หนึ่งเครื่องตลอดเวลา เพราะงานสร้างเสียงทำอยู่ในโปรเซสเดียวกับ API ถ้าเครื่องดับตอนไม่มีคนเข้า งานจะหยุดกลางทาง จึงมีค่าใช้จ่ายแม้ไม่มีคนใช้
 - ราคาที่เช็กเมื่อ 2026-12-27: Cloud Run ขนาด 2 vCPU / 2 GiB ตามที่ตั้งไว้ ตกราว \$98 ต่อเดือนที่ราคาฐาน และสิงคโปร์อยู่ในกลุ่มที่แพงกว่านั้น ส่วน Fly.io เครื่อง 1 vCPU / 1 GB ในสิงคโปร์อยู่ที่ \$8.50 ต่อเดือน (ไฟล์ของเราใช้ 2 vCPU / 1 GB) ดูราคาจริงก่อน deploy ที่ [Cloud Run](https://cloud.google.com/run/pricing) และ [Fly.io](https://fly.io/docs/about/pricing/)
 
 ---
@@ -228,4 +246,6 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml config 
 - [GLOSSARY.md](./GLOSSARY.md) — พจนานุกรมคำศัพท์ Thai NLP, Audio/TTS และ DevOps ประจำโปรเจกต์
 - [docs/project-context.md](./docs/project-context.md) — บริบท เป้าหมายวิชา DevOps & Cloud, DevOps Checklist 6 ข้อ และคำค้นสำหรับ Portfolio
 - [docs/roadmap.md](./docs/roadmap.md) — สถานะการพัฒนาครบทั้ง 4 เฟส
+- [docs/phase5-cloud-devops-plan.md](./docs/phase5-cloud-devops-plan.md) — แผนและสถานะของเฟส 5
+- [docs/deploy-azure.md](./docs/deploy-azure.md) — ขั้นตอนเปิดใช้งานบน Azure VM พร้อมค่าใช้จ่าย
 - [docs/adr/0001-architecture-and-thai-pdf-decisions.md](./docs/adr/0001-architecture-and-thai-pdf-decisions.md) — บันทึกการตัดสินใจเชิงสถาปัตยกรรม (ADR 0001–0004)
