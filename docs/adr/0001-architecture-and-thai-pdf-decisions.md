@@ -12,7 +12,7 @@
 - **Context:** การแปลง PDF และสังเคราะห์เสียง TTS หลายชิ้นส่วนใช้เวลา 20–90 วินาที ไม่สามารถรันแบบ synchronous ใน HTTP request ได้ แต่หากบังคับให้ผู้พัฒนาต้องติดตั้งและเปิด Redis ตลอดเวลาจะทำให้รันทดสอบบนเครื่องลำบาก
 - **Decision:** ออกแบบ `JobQueueManager` (`backend/app/queue.py`) ให้รองรับ 2 โหมดผ่านตัวแปรสภาพแวดล้อม `QUEUE_BACKEND`:
   - `local` (default สำหรับ dev): ใช้ in-process `asyncio.Queue` worker pool เริ่มต้นใน FastAPI lifespan
-  - `redis` (default ใน `docker-compose.yml`): ส่งงานผ่าน `arq` เข้า Redis และให้ container `worker` (`arq app.worker.WorkerSettings`) ดึงไปประมวลผลแบบแยกโปรเซส
+  - `redis` (default ใน `docker-compose.yml`): ส่งงานผ่าน `arq` เข้า Redis ให้ container `text-worker` เขียนสคริปต์ แล้วส่งต่อให้ `audio-worker` ทำเสียง (หรือ `arq app.worker.WorkerSettings` ทำทั้งสองคิวในโปรเซสเดียว)
   - อัปเดตความคืบหน้าผ่าน Server-Sent Events (`/api/jobs/{id}/events`) โดยใช้ in-memory subscriber ควบคู่กับ periodic DB check เพื่อให้ทำงานได้ทั้งแบบโปรเซสเดียวและแบบ multi-container
 - **Consequences:** รันบนเครื่องด้วยคำสั่งเดียวโดยไม่ต้องลง Redis และสเกลออกเป็น API + Multiple Workers ใน Docker/Cloud ได้โดยไม่แก้โค้ด business logic
 
@@ -36,6 +36,7 @@
 - **Context:** ต้องการให้สคริปต์พอดแคสต์มีคุณภาพสูงเมื่อใช้ Cloud LLM (Gemini / OpenAI-compatible) แต่ต้องไม่บังคับจ่ายเงินหรือเก็บ API Key ของผู้ใช้ไว้บนเซิร์ฟเวอร์ และต้องไม่พังหาก API Key หมดอายุหรือเน็ตขัดข้อง
 - **Decision:**
   - กำหนด `GenerationConfig.llm_api_key` ด้วย `exclude=True` เพื่อป้องกันการ serialize ลง SQLite หรือ API response โดยเด็ดขาด
+  - ในโหมด Redis แยกคีย์เป็นสองส่วน (one-time pad) ส่วนหนึ่งอยู่ใน Redis อีกส่วนอยู่กับไฟล์ต้นฉบับของงาน (โฟลเดอร์ของงาน หรือ `inputs/` ใน S3 เมื่อ worker ไม่แชร์ดิสก์กับ API) และถูกลบเมื่อเขียนสคริปต์เสร็จ โดยคิวงานเสียงไม่มีคีย์ ข้อมูลที่ Redis เขียนลงดิสก์จึงย้อนกลับเป็นคีย์ไม่ได้
   - สร้าง `generate_local_extractive_script()` ด้วย TF-IDF-style sentence ranking + metric/position weighting + โครงสร้างบทพูดภาษาไทยทั้ง Solo และ 2-Host ทำหน้าที่ทั้งโหมด default ฟรี และโหมด **Graceful Degradation** เมื่อ Cloud LLM ล้มเหลว (พร้อมบันทึก metric `podcast_llm_fallbacks_total`)
 - **Consequences:** ใช้งานและทดสอบได้ทันทีแบบ Zero-Key และยังคงทำงานต่อได้อย่างมั่นคงเมื่อเชื่อมต่อ Cloud LLM
 

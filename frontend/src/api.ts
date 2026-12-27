@@ -9,7 +9,6 @@ import type {
   RssFeedInfo,
   SampleDocument,
   ScriptTurn,
-  TTSEngine,
   TTSEngineStatus,
   VoiceOption,
 } from "./types";
@@ -140,24 +139,16 @@ export function createMultiPdfJob(files: File[], config: GenerationConfig): Prom
   });
 }
 
+/** The server reuses the speed, voice engine and readings the episode was made with. */
 export function resynthesizeJob(
   jobId: string,
   title: string,
   turns: ScriptTurn[],
-  speakingRate: number,
-  addIntroOutro: boolean,
-  ttsEngine?: TTSEngine,
 ): Promise<JobDetail> {
   return requestJson<JobDetail>(`/api/jobs/${jobId}/resynthesize`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title,
-      turns,
-      speaking_rate: speakingRate,
-      add_intro_outro: addIntroOutro,
-      tts_engine: ttsEngine,
-    }),
+    body: JSON.stringify({ title, turns }),
   });
 }
 

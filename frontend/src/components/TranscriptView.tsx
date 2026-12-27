@@ -37,6 +37,7 @@ export function TranscriptView({
   const [draftTurns, setDraftTurns] = useState<ScriptTurn[]>(turns);
   const turnRefs = useRef<Map<number, HTMLElement>>(new Map());
 
+  // Editing ends when the new episode arrives, so a failed request does not lose the edits.
   useEffect(() => {
     setDraftTurns(turns);
     setIsEditing(false);
@@ -61,11 +62,6 @@ export function TranscriptView({
     setDraftTurns((prev) =>
       prev.map((t, i) => (i === idx ? { ...t, raw_text: nextRaw } : t)),
     );
-  };
-
-  const handleSaveAndResynth = () => {
-    onResynthesize(draftTurns);
-    setIsEditing(false);
   };
 
   return (
@@ -139,7 +135,7 @@ export function TranscriptView({
               <button
                 type="button"
                 disabled={isResynthesizing}
-                onClick={handleSaveAndResynth}
+                onClick={() => onResynthesize(draftTurns)}
                 className="inline-flex min-h-[36px] items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-white transition hover:bg-[var(--accent-hover)] disabled:opacity-50"
               >
                 {isResynthesizing ? (

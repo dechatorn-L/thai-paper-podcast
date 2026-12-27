@@ -23,6 +23,7 @@ class ExtractedDocument:
     pages_preview: list[str]
     title_hint: str | None = None
     ocr_pages_count: int = 0
+    unread_pages_count: int = 0
     ocr_provider: str | None = None
     documents_count: int = 1
 
@@ -88,7 +89,10 @@ def _extract_raw_pages_sync(pdf_bytes: bytes) -> tuple[list[str], list[int], str
             # vowels and tone marks (zero-width/overlapping glyph bounding boxes).
             page_text = (page.get_text("text") or "").strip()
             raw_pages.append(page_text)
-            if len(page_text) < 20:
+            # Something is drawn that the text layer does not cover; a blank page draws nothing.
+            if len(page_text) < 20 and any(
+                not page_text or "text" not in kind for kind, _ in page.get_bboxlog()
+            ):
                 scanned_indices.append(idx)
         return raw_pages, scanned_indices, metadata_title, doc.page_count
     finally:
@@ -101,6 +105,7 @@ def _finalize_extracted_document(
     page_count: int,
     max_chars: int,
     ocr_pages_count: int = 0,
+    unread_pages_count: int = 0,
     ocr_provider: str | None = None,
 ) -> ExtractedDocument:
     cleaned_pages = _strip_repeated_headers_footers(raw_pages)
@@ -122,6 +127,7 @@ def _finalize_extracted_document(
         pages_preview=[p[:240] for p in cleaned_pages[:5]],
         title_hint=title_hint,
         ocr_pages_count=ocr_pages_count,
+        unread_pages_count=unread_pages_count,
         ocr_provider=ocr_provider,
     )
 
@@ -167,12 +173,13 @@ async def extract_text_from_pdf_async(
         page_count,
         max_chars,
         ocr_pages_count=ocr_pages_count,
+        unread_pages_count=len(scanned_indices) - ocr_pages_count,
         ocr_provider=ocr_provider,
     )
 
 
 async def extract_multiple_pdfs_async(
-    pdf_items: list[tuple[str, Path]],
+    pdf_items: list[tuple[str, bytes]],
     *,
     config: GenerationConfig,
     settings: Settings,
@@ -184,13 +191,12 @@ async def extract_multiple_pdfs_async(
 
     per_doc_budget = max(8_000, max_chars // len(pdf_items))
 
-    async def _extract_one(pdf_path: Path) -> ExtractedDocument:
-        raw = await asyncio.to_thread(pdf_path.read_bytes)
-        return await extract_text_from_pdf_async(
-            raw, config=config, settings=settings, max_chars=per_doc_budget
+    extracted_docs = await asyncio.gather(
+        *(
+            extract_text_from_pdf_async(raw, config=config, settings=settings, max_chars=per_doc_budget)
+            for _, raw in pdf_items
         )
-
-    extracted_docs = await asyncio.gather(*(_extract_one(path) for _, path in pdf_items))
+    )
 
     sections: list[str] = []
     previews: list[str] = []
@@ -218,6 +224,7 @@ async def extract_multiple_pdfs_async(
         pages_preview=previews[:6],
         title_hint=title_hint[:140],
         ocr_pages_count=total_ocr_pages,
+        unread_pages_count=sum(doc.unread_pages_count for doc in extracted_docs),
         ocr_provider=ocr_provider,
         documents_count=len(pdf_items),
     )

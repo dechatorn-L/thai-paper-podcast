@@ -9,7 +9,7 @@
 1. **Single PDF, Multi-PDF Comparative Synthesis & Scanned PDF OCR Fallback**
    - รองรับการลากวางไฟล์ PDF เดี่ยว หรือ **อัปโหลดพร้อมกัน 2–5 ไฟล์ (`POST /api/jobs/multi-pdf`)** เพื่อสรุปเปรียบเทียบจุดเหมือน จุดต่าง และข้อสรุปร่วมในตอนเดียว
    - ลบ Header/Footer ที่ซ้ำทุกหน้าและเลขหน้าอัตโนมัติ (PyMuPDF ไม่ใช้ `sort=True` เพื่อรักษาสระและวรรณยุกต์ไทย 100%)
-   - **Scanned PDF OCR Fallback (`ocr_service.py`):** ตรวจจับหน้า PDF ที่ไม่มีชั้นข้อความ (< 20 chars) และถอดข้อความอัตโนมัติผ่าน **Gemini Vision / OpenAI-Compatible Vision (BYOK)** หรือ **Tesseract CLI (`tha+eng`)**
+   - **Scanned PDF OCR Fallback (`ocr_service.py`):** ตรวจจับหน้า PDF ที่ไม่มีชั้นข้อความ (< 20 chars) และถอดข้อความอัตโนมัติผ่าน **Gemini Vision / OpenAI-Compatible Vision (BYOK)** หรือ **Tesseract CLI (`tha+eng`)** อ่านได้ไฟล์ละไม่เกิน 12 หน้าสแกน ถ้ามีหน้าที่ยังไม่ได้อ่าน หน้าฟังของตอนนั้นจะบอกจำนวน
 2. **Clean-Room Open-Source Thai TTS Preprocessor & Custom Pronunciation Dictionary**
    - แก้ปัญหาข้อความ PDF ไทยเพี้ยน (PUA glyphs `\uf700–\uf71a`, สระอำแยกนิคหิต, ช่องว่างก่อนสระลอย/วรรณยุกต์, Zero-width spaces, คำอังกฤษที่ถูกตัดด้วย `-` ข้ามบรรทัด)
    - **Protected-Span Detection:** ปกป้องไม่ให้ตัดผ่าตัวเลข (`1,250.50`, `98.5%`, `v2.1.0`), เงินตรา (`฿1,500`, `$49.99`), สูตร (`O(n log n)`, `SIM >= 0.89`), และวงเล็บซ้อน
@@ -26,9 +26,9 @@
    - เครื่องเล่นพอดแคสต์ + **Synced Transcript Highlighting** (แสดง Badge คำถาม/เฉลย Active Recall) + **แก้ไขสคริปต์และสั่งสังเคราะห์เสียงใหม่ (Re-synthesize)**
    - **Private RSS 2.0 + iTunes Podcast Feed (`/api/rss.xml` และ `/api/rss/{token}.xml`):** คัดลอกลิงก์ไปเปิดฟังตอนที่สร้างไว้ใน Apple Podcasts / Pocket Casts / AntennaPod บนมือถือได้ทันที
 6. **Production Cloud, Observability & DevOps Stack**
-   - Dual-Mode Queue (`local` / `redis` ARQ), Pluggable Object Storage (`local` / S3-compatible **MinIO / Cloudflare R2 / GCS** พร้อม SigV4 Presigned URLs), PostgreSQL Schema (`infra/postgres/init.sql`)
+   - Dual-Mode Queue (`local` / `redis` ARQ), Pluggable Object Storage (`local` / S3-compatible **MinIO / Cloudflare R2 / GCS** ลงชื่อคำขอด้วย SigV4 และให้ API สตรีมเสียงจาก bucket ส่วนตัว), ฐานข้อมูล SQLite (ค่าเริ่มต้น) หรือ PostgreSQL เมื่อตั้ง `DATABASE_URL`
    - **Prometheus + Grafana Dashboard** (`docker-compose.observability.yml`) แสดง P95 Stage Latency, RTF P50/P95, Active Jobs, OCR Pages, และ LLM/TTS Fallback Rate
-   - **IaC & Cloud Deploy Ready:** Terraform Cloud Run + GCS (`infra/terraform/`), Fly.io (`fly.toml`), VPS Caddy Auto-HTTPS (`infra/vps/Caddyfile`), GitHub Actions CI (พร้อม Audio/RTF Regression Gate) และ CD (`cd.yml`)
+   - **IaC & Cloud Deploy Ready:** Terraform Cloud Run + GCS (`infra/terraform/`), Fly.io (`backend/fly.toml`), VPS Caddy Auto-HTTPS (`infra/vps/Caddyfile`), GitHub Actions CI (พร้อม Audio/RTF Regression Gate) และ CD (`cd.yml`)
 
 ---
 
@@ -38,16 +38,24 @@
 flowchart LR
     U["Web Studio (React 19 + Vite/Nginx)"] -->|Single/Multi-PDF / Text / BYOK| API["FastAPI Gateway (:8000)"]
     U -->|RSS 2.0 Feed| POD["Podcast Apps (Apple / Pocket Casts)"]
-    API -->|Enqueue Job| Q["Queue (Redis + ARQ / Local Asyncio)"]
+    API -->|Enqueue Job| Q1["Queue podthai:text (Redis + ARQ / Local Asyncio)"]
     API -->|SSE /api/jobs/:id/events| U
-    Q --> W["Async Podcast Worker"]
-    W --> P1["1. PyMuPDF + Vision/Tesseract OCR"]
-    P1 --> P2["2. Thai Text Preprocessor + Custom Dictionary"]
-    P2 --> P3["3. Script Generator + Active Recall Quiz"]
-    P3 --> P4["4. Pluggable TTS (Edge / Mock)"]
-    P4 --> P5["5. FFmpeg -16 LUFS + 3.5s Recall Pauses"]
-    P5 --> S["SQLite/PostgreSQL + Local/S3 (MinIO/R2) Storage"]
+    subgraph TW["text-worker"]
+        P1["1. PyMuPDF + Vision/Tesseract OCR"] --> P2["2. Thai Text Preprocessor + Custom Dictionary"]
+        P2 --> P3["3. Script Generator + Active Recall Quiz"]
+    end
+    subgraph AW["audio-worker"]
+        P4["4. Pluggable TTS (Edge / Mock)"] --> P5["5. FFmpeg -16 LUFS + 3.5s Recall Pauses"]
+    end
+    Q1 --> P1
+    P3 -->|job ID only| Q2["Queue podthai:audio"]
+    API -->|Resynthesize| Q2
+    Q2 --> P4
+    P3 -->|script| S["SQLite/PostgreSQL + Local/S3 (MinIO/R2) Storage"]
+    P5 --> S
     API -->|GET /metrics| PM["Prometheus (:9090) -> Grafana (:3000)"]
+    TW -->|:9100/metrics| PM
+    AW -->|:9100/metrics| PM
 ```
 
 ---
@@ -78,9 +86,9 @@ cd ..
 ### วิธีที่ 2: Docker Compose Production + Full Observability (`Prometheus + Grafana + MinIO + PostgreSQL`)
 
 ```bash
-cp .env.example .env
+cp .env.example .env   # stack เต็มต้องใส่ S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY และ GRAFANA_PASSWORD ในไฟล์นี้ก่อน
 
-# Core Stack (Redis + API + ARQ Worker + Nginx Frontend)
+# Core Stack (Redis + API + ARQ Text/Audio Workers + Nginx Frontend)
 docker compose up --build
 
 # Full Production + Observability Stack (+ PostgreSQL + MinIO S3 + Prometheus + Grafana)
@@ -89,8 +97,32 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml up --bu
 
 - Web Studio (Nginx): `http://localhost:8080`
 - Backend API / OpenAPI: `http://localhost:8000/docs`
-- Prometheus: `http://localhost:9090` | Grafana Dashboard: `http://localhost:3000` (`admin` / `podthai-grafana`)
-- MinIO S3 Console: `http://localhost:9001` (`podthaiadmin` / `podthaiadmin123`)
+- Prometheus: `http://localhost:9090` | Grafana Dashboard: `http://localhost:3000` (ผู้ใช้ `admin` รหัสคือ `GRAFANA_PASSWORD`)
+- MinIO S3 Console: `http://localhost:9001` (ผู้ใช้ `S3_ACCESS_KEY_ID` รหัสคือ `S3_SECRET_ACCESS_KEY`)
+
+Core Stack เก็บข้อมูลใน SQLite ถ้าไม่ได้ตั้ง `DATABASE_URL` ส่วน stack เต็มใช้ PostgreSQL แอปสร้างตารางให้เอง แต่ไม่ย้ายตอนเก่าจากฐานข้อมูลเดิมมาให้ ถ้าสลับ stack รายการตอนจะเป็นคนละชุดกัน
+
+งานหนึ่งตอนผ่าน worker สองตัว `text-worker` อ่านเอกสารและเขียนสคริปต์ แล้วส่งต่อให้ `audio-worker` สังเคราะห์เสียง ถ้าเสียงล้มเหลว ระบบลองใหม่ให้เองรวมไม่เกิน 3 ครั้งโดยไม่เรียก LLM ซ้ำ เพิ่มจำนวนแยกกันได้ เช่น `--scale audio-worker=2` ถ้ารันเองนอก Docker และอยากใช้โปรเซสเดียว `arq app.worker.WorkerSettings` ทำทั้งสองคิว
+
+ใน stack เต็ม API กับ worker ไม่แชร์ดิสก์กัน PDF ที่อัปโหลดพักอยู่ใน MinIO จนเขียนสคริปต์เสร็จแล้วถูกลบ จึงแยก worker ไปรันอีกเครื่องได้ถ้าทุกเครื่องต่อ Redis, PostgreSQL และ S3 ชุดเดียวกัน (ต้องใช้ Docker Compose 2.24 ขึ้นไป)
+
+Prometheus, Grafana และ MinIO เปิดได้จากเครื่องที่รัน Docker เท่านั้น ถ้ารันบน VPS ให้ต่อผ่าน SSH เช่น `ssh -L 3000:localhost:3000 user@server`
+
+### ก่อนเปิดให้คนอื่นเข้าผ่านอินเทอร์เน็ต
+
+- ตั้ง `APP_PASSWORD` เป็นรหัสยาวๆ เบราว์เซอร์จะถามรหัสก่อนใช้งาน (ชื่อผู้ใช้ใส่อะไรก็ได้) ถ้าเว้นว่าง ใครก็ดู ฟัง และลบตอนได้
+- ใช้ผ่าน HTTPS เท่านั้น เพราะรหัสถูกส่งไปกับทุกคำขอ
+- ถ้าจะฟังผ่านแอปพอดแคสต์ ให้ตั้ง `RSS_FEED_TOKEN` ด้วย ลิงก์ฟีดที่มี token เปิดฟีดและเสียงได้โดยไม่ต้องใส่รหัส จึงไม่ควรส่งต่อให้คนอื่น
+- ใน Docker ผู้ใช้ตั้ง Base URL ของ LLM ได้เฉพาะที่อยู่ใน `LLM_ALLOWED_ORIGINS` ถ้าจะใช้ Ollama ให้เพิ่ม `http://host.docker.internal:11434`
+- `/health`, `/ready` และ `/metrics` ไม่ถามรหัส เพราะใช้ตรวจสถานะระบบ และไม่มีเนื้อหาของตอน
+- เว้น `S3_PUBLIC_BASE_URL` ว่างไว้ API จะส่งเสียงจาก S3 ให้เองและ bucket เป็นส่วนตัวได้ ถ้าตั้งค่านี้ ผู้ฟังจะถูกส่งไปที่ bucket โดยตรงโดยไม่ผ่าน `APP_PASSWORD` และให้เปิดสาธารณะเฉพาะโฟลเดอร์ `episodes/` เพราะ `inputs/` เก็บ PDF ของผู้ใช้จนกว่าจะเขียนสคริปต์เสร็จ
+
+### Deploy ขึ้น Fly.io หรือ Cloud Run
+
+- Fly.io: ตั้งรหัสด้วย `fly secrets set APP_PASSWORD=<รหัสยาวๆ>` แล้วสั่ง `fly deploy` จากโฟลเดอร์ `backend/` ไม่ใช่จากโฟลเดอร์หลัก ไฟล์นี้ deploy เฉพาะ API ยังไม่มีหน้าเว็บ
+- Cloud Run: ใช้ไฟล์ใน `infra/terraform/` ไฟล์นี้ยังไม่ได้ส่ง `DATABASE_URL` ให้ API ฐานข้อมูลจึงยังเป็น SQLite ในเครื่องที่รัน และรายการตอนหายเมื่อเครื่องรีสตาร์ตหรือ deploy ใหม่ ตอนนี้ยังใช้จริงไม่ได้ครบ เพราะหน้าเว็บยังต่อกับ API ไม่ได้และยังไม่ได้ใส่คีย์ S3 (งานที่ 6 ใน [แผนเฟส 5](./docs/phase5-cloud-devops-plan.md))
+- ทั้งสองแบบเปิดเครื่องไว้หนึ่งเครื่องตลอดเวลา เพราะงานสร้างเสียงทำอยู่ในโปรเซสเดียวกับ API ถ้าเครื่องดับตอนไม่มีคนเข้า งานจะหยุดกลางทาง จึงมีค่าใช้จ่ายแม้ไม่มีคนใช้
+- ราคาที่เช็กเมื่อ 2026-12-27: Cloud Run ขนาด 2 vCPU / 2 GiB ตามที่ตั้งไว้ ตกราว \$98 ต่อเดือนที่ราคาฐาน และสิงคโปร์อยู่ในกลุ่มที่แพงกว่านั้น ส่วน Fly.io เครื่อง 1 vCPU / 1 GB ในสิงคโปร์อยู่ที่ \$8.50 ต่อเดือน (ไฟล์ของเราใช้ 2 vCPU / 1 GB) ดูราคาจริงก่อน deploy ที่ [Cloud Run](https://cloud.google.com/run/pricing) และ [Fly.io](https://fly.io/docs/about/pricing/)
 
 ---
 
@@ -113,6 +145,8 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml up --bu
 | **Zero-Cost Local / Edge** | `local_extractive` (\$0) | `Edge-TTS` (\$0) | Local / Free-tier VPS | **\$0.00** |
 | **Cloud Production (Gemini + R2)** | `gemini-2.5-flash` (BYOK) | `Edge-TTS` | Cloud Run + Cloudflare R2 (1.5 GB) | **~\$0.45 – \$1.10** |
 
+ตัวเลขแถว Cloud Production คิดเฉพาะตอนที่เครื่องทำงาน ไม่รวมค่าเปิดเครื่องทิ้งไว้ตลอดเดือน (ดูหัวข้อ Deploy ขึ้น Fly.io หรือ Cloud Run)
+
 ---
 
 ## API Endpoints หลัก
@@ -125,9 +159,9 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml up --bu
 | `POST` | `/api/preprocess/preview` | ทดสอบ Thai Cleaner, Dictionary, Protected Spans และ Smart Chunker |
 | `POST` | `/api/jobs/text` · `/api/jobs/pdf` | สร้างพอดแคสต์จากข้อความหรือไฟล์ PDF เดี่ยว (รองรับ OCR Fallback) |
 | `POST` | `/api/jobs/multi-pdf` | อัปโหลด 2–5 ไฟล์ PDF เพื่อสร้างพอดแคสต์เปรียบเทียบ (Multi-Paper Synthesis) |
-| `POST` | `/api/jobs/{id}/resynthesize` | แก้ไขสคริปต์แล้วสั่งสังเคราะห์เสียงใหม่ด้วย FFmpeg |
+| `POST` | `/api/jobs/{id}/resynthesize` | แก้ไขสคริปต์แล้วสังเคราะห์เสียงใหม่ ค่าที่ไม่ได้ส่งมา เช่น ความเร็วและคำอ่าน จะใช้ตามตอนเดิม |
 | `GET` | `/api/jobs/{id}/events` | Stream ความคืบหน้าแบบเรียลไทม์ (Server-Sent Events) |
-| `GET` | `/api/jobs/{id}/audio` · `/script` | สตรีม/ดาวน์โหลด `.mp3` (รองรับ S3 Presigned Redirect) และสคริปต์ `.md`/`.json` |
+| `GET` | `/api/jobs/{id}/audio` · `/script` | สตรีม/ดาวน์โหลด `.mp3` (ถ้าไฟล์อยู่บน S3 จะสตรีมผ่าน API ให้ กรอเสียงได้ตามปกติ) และสคริปต์ `.md`/`.json` |
 | `GET` | `/api/rss/info` · `/api/rss.xml` · `/api/rss/{token}.xml` | Private RSS 2.0 + iTunes Podcast Feed สำหรับแอปพอดแคสต์บนมือถือ |
 
 ---
@@ -135,12 +169,12 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml up --bu
 ## การรันชุดทดสอบ (Automated Testing)
 
 ```powershell
-# Backend: Lint + 40 Unit/Regression/Integration Tests (Phase 1–4)
+# Backend: Lint + Unit/Regression/Integration Tests (Phase 1–4)
 cd backend
 .venv\Scripts\ruff.exe check app tests
 .venv\Scripts\pytest.exe -v
 
-# Frontend: TypeScript + 6 Vitest Tests + Production Build
+# Frontend: TypeScript + Vitest + Production Build
 cd ..\frontend
 npm run typecheck
 npm test

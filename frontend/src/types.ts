@@ -78,6 +78,7 @@ export interface PipelineMetrics {
   tts_engine_used: string;
   tts_fallback_triggered?: boolean;
   ocr_pages_count?: number;
+  unread_pages_count?: number;
   source_documents_count?: number;
   source_pages: number;
   source_chars: number;

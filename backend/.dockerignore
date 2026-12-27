@@ -1,0 +1,6 @@
+# Only what the Dockerfile copies: keeps .venv and the episodes in data/ from being uploaded to a remote builder.
+*
+!Dockerfile
+!pyproject.toml
+!app
+**/__pycache__

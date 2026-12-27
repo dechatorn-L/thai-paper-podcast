@@ -253,7 +253,7 @@ def test_only_final_files_stay_on_disk(tmp_path) -> None:
         assert _wait_for_job_completion(client, job_id)["status"] == "completed"
         # The job is reported complete just before its working files are removed.
         deadline = time.monotonic() + 5
-        expected = ["podcast.mp3", "script.json", "script.md"]
+        expected = ["podcast.mp3"]
         while time.monotonic() < deadline:
             left = sorted(p.name for p in (jobs_dir / job_id).iterdir())
             if left == expected:

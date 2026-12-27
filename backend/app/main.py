@@ -11,6 +11,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,8 +27,9 @@ from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from pydantic import ValidationError
 
 from app import __version__
+from app.access import install_password_gate, same_secret
 from app.config import Settings, get_settings
-from app.database import JobStore
+from app.database import create_job_store
 from app.metrics import JOBS_CREATED
 from app.models import (
     CreatePronunciationRequest,
@@ -49,9 +51,12 @@ from app.queue import JobQueueManager
 from app.services.audio_stitcher import check_ffmpeg_available
 from app.services.rss_generator import build_podcast_rss_xml
 from app.services.samples import SAMPLE_DOCUMENTS, VOICE_OPTIONS
+from app.services.script_export import render_script_json, render_script_markdown
 from app.services.thai_text_engine import chunk_text_smart
 from app.services.tts_engine import list_tts_engines
-from app.storage import create_storage
+from app.storage import S3ObjectStorage, StorageUnavailable, create_input_storage
+
+logger = logging.getLogger(__name__)
 
 logging.basicConfig(
     level=logging.INFO,
@@ -67,8 +72,9 @@ def _describe_validation_error(exc: RequestValidationError | ValidationError) ->
 def create_app(settings: Settings | None = None) -> FastAPI:
     cfg = settings or get_settings()
     cfg.ensure_dirs()
-    store = JobStore(cfg.db_path)
+    store = create_job_store(cfg)
     queue = JobQueueManager(cfg, store)
+    inputs = create_input_storage(cfg)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
@@ -81,6 +87,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             yield
         finally:
             await queue.stop()
+            await store.close()
 
     app = FastAPI(
         title="PodThai Studio — Thai Study & Paper-to-Podcast Generator API",
@@ -94,6 +101,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
 
+    install_password_gate(app, cfg)  # before CORS, which must stay outermost to answer preflights
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.cors_origin_list,
@@ -106,17 +114,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _on_validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
         return JSONResponse(status_code=422, content={"detail": _describe_validation_error(exc)})
 
+    @app.exception_handler(StorageUnavailable)
+    async def _on_storage_unavailable(_: Request, exc: StorageUnavailable) -> JSONResponse:
+        return JSONResponse(status_code=502, content={"detail": str(exc)})
+
     def _base_url(request: Request) -> str:
         return (cfg.public_base_url or str(request.base_url)).rstrip("/")
 
+    def _require_allowed_llm_url(config: GenerationConfig) -> None:
+        if not cfg.allows_llm_base_url(config.llm_base_url):
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"เซิร์ฟเวอร์นี้ใช้ Base URL ได้เฉพาะ {cfg.llm_allowed_origins}",
+            )
+
     def _parse_config_json(config_json: str) -> GenerationConfig:
         try:
-            return GenerationConfig.model_validate_json(config_json)
+            config = GenerationConfig.model_validate_json(config_json)
         except ValidationError as exc:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Invalid config_json: {_describe_validation_error(exc)}",
             ) from exc
+        _require_allowed_llm_url(config)
+        return config
 
     def _validate_pdf_bytes(filename: str, raw_bytes: bytes) -> None:
         if not filename.lower().endswith(".pdf"):
@@ -138,11 +159,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def _render_rss_feed(
         request: Request, feed_path: str, supplied_token: str | None
     ) -> Response:
-        if cfg.rss_feed_token and supplied_token != cfg.rss_feed_token:
+        if cfg.rss_feed_token and not same_secret(supplied_token or "", cfg.rss_feed_token):
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid RSS feed token")
         episodes = await store.list_completed_jobs(limit=50)
         xml_text = build_podcast_rss_xml(
-            episodes=episodes, base_url=_base_url(request), feed_path=feed_path
+            episodes=episodes,
+            base_url=_base_url(request),
+            feed_path=feed_path,
+            audio_token=cfg.rss_feed_token,
         )
         return Response(content=xml_text, media_type="application/rss+xml; charset=utf-8")
 
@@ -232,6 +256,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         tags=["Podcast Jobs"],
     )
     async def create_text_job(payload: CreateTextJobRequest) -> JobDetail:
+        _require_allowed_llm_url(payload.config)
         job_id = uuid.uuid4().hex[:12]
         title = (payload.config.title or payload.source_name or "Thai Study Podcast").strip()[:140]
         # model_dump() automatically excludes llm_api_key (exclude=True)
@@ -273,10 +298,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         gen_config = _parse_config_json(config_json)
 
         job_id = uuid.uuid4().hex[:12]
-        job_dir = cfg.jobs_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
-        pdf_path = job_dir / "source.pdf"
-        pdf_path.write_bytes(raw_bytes)
+        await inputs.store_input(job_id, "source.pdf", raw_bytes)
 
         title = (gen_config.title or filename.rsplit(".", 1)[0] or "PDF Podcast").strip()[:140]
         job = await store.create_job(
@@ -296,7 +318,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             source_type="pdf",
             source_name=filename,
             config=gen_config,
-            pdf_path=pdf_path,
+            pdf_path="source.pdf",
         )
         return job
 
@@ -323,22 +345,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         gen_config = _parse_config_json(config_json)
         job_id = uuid.uuid4().hex[:12]
-        job_dir = cfg.jobs_dir / job_id
-        job_dir.mkdir(parents=True, exist_ok=True)
 
-        saved_paths: list[tuple[str, Path]] = []
+        saved_paths: list[tuple[str, str]] = []
         filenames: list[str] = []
         try:
             for idx, upload in enumerate(files):
                 fname = (upload.filename or f"document_{idx + 1}.pdf").strip()
                 raw_bytes = await upload.read()
                 _validate_pdf_bytes(fname, raw_bytes)
-                dest = job_dir / f"source_{idx + 1}.pdf"
-                dest.write_bytes(raw_bytes)
-                saved_paths.append((fname, dest))
+                stored_name = f"source_{idx + 1}.pdf"
+                await inputs.store_input(job_id, stored_name, raw_bytes)
+                saved_paths.append((fname, stored_name))
                 filenames.append(fname)
         except Exception:
-            shutil.rmtree(job_dir, ignore_errors=True)
+            shutil.rmtree(cfg.jobs_dir / job_id, ignore_errors=True)
+            await inputs.delete_inputs(job_id)
             raise
 
         source_name = " + ".join(filenames)[:180]
@@ -382,34 +403,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         new_job_id = uuid.uuid4().hex[:12]
         new_title = (payload.title or f"{existing.title} (Edited)").strip()[:140]
-        cfg_copy = {
-            **existing.config,
-            "speaking_rate": payload.speaking_rate,
-            "add_intro_outro": payload.add_intro_outro,
-            **({"tts_engine": payload.tts_engine} if payload.tts_engine else {}),
-        }
+        changes = payload.model_dump(
+            include={"speaking_rate", "add_intro_outro", "tts_engine"}, exclude_none=True
+        )
+        config = GenerationConfig.model_validate({**existing.config, **changes})
+        config.custom_pronunciations.update(payload.custom_pronunciations)
 
         job = await store.create_job(
             job_id=new_job_id,
             title=new_title,
             source_name=existing.source_name,
             source_type="resynth",
-            config_dict=cfg_copy,
+            config_dict=config.model_dump(),
             source_excerpt=existing.source_excerpt,
         )
         JOBS_CREATED.labels(
             source_type="resynth",
-            mode=str(cfg_copy.get("mode", "duo")),
+            mode=config.mode.value,
             llm_provider="edited_script",
         ).inc()
         await queue.enqueue_resynthesize(
             job_id=new_job_id,
             title=new_title,
             turns=payload.turns,
-            speaking_rate=payload.speaking_rate,
-            add_intro_outro=payload.add_intro_outro,
-            tts_engine=payload.tts_engine,
-            custom_pronunciations=payload.custom_pronunciations,
+            config=config,
         )
         return job
 
@@ -442,7 +459,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     if pending["status"] in (JobStatus.COMPLETED.value, JobStatus.FAILED.value):
                         break
                     try:
-                        # Prefer direct in-process broadcast payload without re-querying SQLite
+                        # Prefer direct in-process broadcast payload without re-querying the database
                         pending = await asyncio.wait_for(q.get(), timeout=0.6)
                     except TimeoutError:
                         yield ": keepalive\n\n"
@@ -457,42 +474,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     @app.get("/api/jobs/{job_id}/audio", tags=["Podcast Jobs"])
-    async def get_job_audio(job_id: str, download: bool = False) -> Response:
+    async def get_job_audio(job_id: str, request: Request, download: bool = False) -> Response:
         ref = await store.get_audio_ref(job_id)
         if not ref:
             raise HTTPException(status_code=404, detail="ยังไม่มีไฟล์เสียงสำหรับงานนี้")
 
-        if ref.startswith("s3://"):
-            target_url = create_storage(cfg).build_public_url(job_id, ref)
-            return RedirectResponse(url=target_url, status_code=status.HTTP_307_TEMPORARY_REDIRECT)
-
-        audio_path = Path(ref)
-        if not audio_path.exists():
-            raise HTTPException(status_code=404, detail="ยังไม่มีไฟล์เสียงสำหรับงานนี้")
         headers = (
             {"Content-Disposition": f'attachment; filename="podcast-{job_id}.mp3"'}
             if download
             else {}
         )
+        if ref.startswith("s3://"):
+            # The file stays on S3 even if STORAGE_BACKEND is switched back to local later.
+            storage = S3ObjectStorage(cfg)
+            if not download and (public_url := storage.public_url(ref)):
+                return RedirectResponse(public_url)
+            try:
+                return await storage.open_audio(ref, request.headers.get("range"), headers)
+            except httpx.HTTPError as exc:
+                logger.warning("Could not read audio of job %s from S3: %s", job_id, exc)
+                if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 404:
+                    raise HTTPException(
+                        status_code=404, detail="ไม่พบไฟล์เสียงของตอนนี้บนที่เก็บไฟล์ (S3)"
+                    ) from exc
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="เปิดไฟล์เสียงจากที่เก็บไฟล์ (S3) ไม่ได้ กรุณาลองใหม่ หรือตรวจค่า S3_* ของเซิร์ฟเวอร์",
+                ) from exc
+
+        audio_path = Path(ref)
+        if not audio_path.exists():
+            raise HTTPException(status_code=404, detail="ยังไม่มีไฟล์เสียงสำหรับงานนี้")
         return FileResponse(path=audio_path, media_type="audio/mpeg", headers=headers)
 
     @app.get("/api/jobs/{job_id}/script", tags=["Podcast Jobs"])
     async def get_job_script(
         job_id: str,
         fmt: str = Query(default="md", alias="format", pattern="^(md|json)$"),
-    ) -> FileResponse:
-        target = cfg.jobs_dir / job_id / f"script.{fmt}"
-        if not target.exists():
+    ) -> Response:
+        job = await store.get_job(job_id)
+        if not job or job.status != JobStatus.COMPLETED:
             raise HTTPException(status_code=404, detail="ยังไม่พบไฟล์สคริปต์สำหรับงานนี้")
-        media = "text/markdown; charset=utf-8" if fmt == "md" else "application/json"
-        return FileResponse(
-            path=target,
-            media_type=media,
+        render = render_script_markdown if fmt == "md" else render_script_json
+        return Response(
+            render(job.title, job.script_turns),
+            media_type="text/markdown; charset=utf-8" if fmt == "md" else "application/json",
             headers={"Content-Disposition": f'attachment; filename="script-{job_id}.{fmt}"'},
         )
 
     @app.delete("/api/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT, tags=["Podcast Jobs"])
     async def delete_job(job_id: str) -> None:
+        ref = await store.get_audio_ref(job_id)
+        if ref and ref.startswith("s3://"):
+            try:
+                await S3ObjectStorage(cfg).delete_audio(ref)
+            except httpx.HTTPError as exc:
+                # Keep the job: without it nobody could find or delete the uploaded audio again.
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="ลบไฟล์เสียงบนที่เก็บไฟล์ไม่สำเร็จ จึงยังไม่ได้ลบตอนนี้ กรุณาลองใหม่",
+                ) from exc
+        await inputs.delete_inputs(job_id)
         if not await store.delete_job(job_id):
             raise HTTPException(status_code=404, detail="ไม่พบงานพอดแคสต์ที่ระบุ")
         job_dir = cfg.jobs_dir / job_id

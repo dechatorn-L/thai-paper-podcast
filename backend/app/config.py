@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+import httpx
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,20 +22,23 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000"
     public_base_url: str = ""  # Empty = use the address the request came in on
 
-    # Database (SQLite local default; optional PostgreSQL DSN for cloud deployments)
+    # One password for the whole app (HTTP Basic, any user name). Empty = open, for local use only.
+    app_password: str = ""
+
+    # Empty = SQLite file in data_dir. postgresql://user:password@host:5432/name = PostgreSQL.
     database_url: str = ""
 
     # Queue settings
     queue_backend: Literal["local", "redis"] = "local"
     redis_url: str = "redis://localhost:6379/0"
     local_worker_concurrency: int = 2
+    worker_metrics_port: int = 9100  # /metrics of the ARQ worker process; 0 = off
 
     # TTS settings (Edge Neural, Local VoiceStudio / VoxCPM2 GPU, or Offline Mock)
     tts_engine: Literal["edge", "voicestudio", "mock"] = "edge"
     tts_concurrency: int = 3
     default_host_a_voice: str = "en-US-AvaMultilingualNeural"
     default_host_b_voice: str = "th-TH-NiwatNeural"
-    max_chunk_chars: int = Field(default=180, ge=60, le=400)
 
     # Local VoiceStudio (openbmb/VoxCPM2 Apache-2.0 Thai 48kHz GPU TTS)
     voicestudio_url: str = "http://localhost:3900"
@@ -52,6 +55,8 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
     openai_model: str = "gpt-4o-mini"
+    # Where users may point their own key in production, as scheme://host[:port]. Other envs allow any host.
+    llm_allowed_origins: str = "https://api.openai.com,https://api.groq.com,https://openrouter.ai"
 
     # Object Storage settings (local disk default; S3 / MinIO / Cloudflare R2 / GCS S3-interop)
     storage_backend: Literal["local", "s3"] = "local"
@@ -61,6 +66,15 @@ class Settings(BaseSettings):
     s3_access_key_id: str = ""
     s3_secret_access_key: str = ""
     s3_public_base_url: str = ""
+
+    @property
+    def has_s3_keys(self) -> bool:
+        return bool(self.s3_endpoint_url and self.s3_access_key_id and self.s3_secret_access_key)
+
+    @property
+    def worker_has_own_disk(self) -> bool:
+        """With Redis and S3 the worker may be on another machine: files reach it, and come back, through S3."""
+        return self.queue_backend == "redis" and self.storage_backend == "s3" and self.has_s3_keys
 
     # Private Podcast RSS Feed
     rss_feed_token: str = ""
@@ -73,6 +87,17 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    def allows_llm_base_url(self, url: str | None) -> bool:
+        """Keep a public server from being told to send requests into its own private network."""
+        if self.app_env != "production" or not url:
+            return True
+        try:
+            parsed = httpx.URL(url.strip())
+        except httpx.InvalidURL:
+            return False
+        origin = f"{parsed.scheme}://{parsed.netloc.decode('ascii')}"
+        return origin in {o.strip().rstrip("/") for o in self.llm_allowed_origins.split(",")}
 
     @property
     def db_path(self) -> Path:

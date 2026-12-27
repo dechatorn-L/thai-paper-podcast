@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Activity, ArrowLeft, Headphones, SplitSquareHorizontal } from "lucide-react";
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  Headphones,
+  SplitSquareHorizontal,
+} from "lucide-react";
 import { useLang } from "../i18n";
 import { MetricsPanel } from "./MetricsPanel";
 import { PipelineStepper } from "./PipelineStepper";
@@ -38,6 +44,8 @@ export function ListeningStage({
     setResultTab("transcript");
   }, [activeJob.id]);
 
+  const unreadPages = activeJob.metrics?.unread_pages_count ?? 0;
+
   const handleSeekTo = useCallback((sec: number) => {
     setSeekRequest({ sec, nonce: Date.now() + Math.random() });
   }, []);
@@ -72,6 +80,27 @@ export function ListeningStage({
             seekRequest={seekRequest}
             onTimeUpdate={setCurrentTime}
           />
+
+          {unreadPages > 0 && (
+            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <p>
+                {tr(
+                  `${unreadPages} จาก ${activeJob.metrics?.source_pages} หน้าเป็นภาพที่ระบบยังไม่ได้อ่าน เนื้อหาในหน้าเหล่านั้นจึงไม่อยู่ในตอนนี้`,
+                  `${unreadPages} of ${activeJob.metrics?.source_pages} pages are images that were not read, so this episode does not cover them.`,
+                )}{" "}
+                {activeJob.metrics?.ocr_pages_count
+                  ? tr(
+                      "ลองแยก PDF เป็นไฟล์ที่สั้นลง แล้วอัปโหลดพร้อมกัน",
+                      "Try splitting the PDF into shorter files and uploading them together.",
+                    )
+                  : tr(
+                      "ลองเปิด OCR และใส่ API key ในตั้งค่าเพิ่มเติม แล้วสร้างใหม่",
+                      "Try turning on OCR and adding an API key under advanced settings, then generate again.",
+                    )}
+              </p>
+            </div>
+          )}
 
           <div className="rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-5 sm:p-7">
             <div

@@ -10,3 +10,18 @@ scrape_configs:
         labels:
           service: "podthai-studio"
           env: "docker"
+
+  # The pipeline runs in the worker processes, so its metrics are there. DNS finds every replica.
+  - job_name: "podthai-text-worker"
+    dns_sd_configs:
+      - names: ["text-worker"]
+        type: A
+        port: 9100
+        refresh_interval: 5s
+
+  - job_name: "podthai-audio-worker"
+    dns_sd_configs:
+      - names: ["audio-worker"]
+        type: A
+        port: 9100
+        refresh_interval: 5s

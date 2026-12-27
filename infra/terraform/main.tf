@@ -35,9 +35,11 @@ resource "google_cloud_run_v2_service" "podthai_api" {
   ingress  = "INGRESS_TRAFFIC_ALL"
 
   template {
+    # Jobs run inside the API process and SQLite lives in the container: exactly one instance, never paused.
+    # A new revision or a restart still loses the episode list until DATABASE_URL points at a PostgreSQL server.
     scaling {
-      min_instance_count = 0
-      max_instance_count = 4
+      min_instance_count = 1
+      max_instance_count = 1
     }
 
     containers {
@@ -51,11 +53,16 @@ resource "google_cloud_run_v2_service" "podthai_api" {
           cpu    = "2"
           memory = "2Gi"
         }
+        cpu_idle = false
       }
 
       env {
         name  = "APP_ENV"
         value = "production"
+      }
+      env {
+        name  = "APP_PASSWORD"
+        value = var.app_password
       }
       env {
         name  = "QUEUE_BACKEND"

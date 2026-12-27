@@ -37,6 +37,7 @@ interface StudioComposerProps {
   onLoadSample: (sample: SampleDocument) => void;
   onQuickDemoRun: () => void;
   config: GenerationConfig;
+  autoTitle?: string;
   onConfigChange: (updater: (prev: GenerationConfig) => GenerationConfig) => void;
   activeVoices: Pick<VoiceOption, "id" | "label">[];
   onSelectTtsEngine: (engineId: TTSEngine) => void;
@@ -58,6 +59,7 @@ export function StudioComposer({
   onLoadSample,
   onQuickDemoRun,
   config,
+  autoTitle,
   onConfigChange,
   activeVoices,
   onSelectTtsEngine,
@@ -151,7 +153,7 @@ export function StudioComposer({
           <input
             aria-label={tr("ชื่อตอนพอดแคสต์", "Episode title")}
             type="text"
-            value={config.title ?? ""}
+            value={config.title ?? autoTitle ?? ""}
             onChange={(e) => onConfigChange((c) => ({ ...c, title: e.target.value }))}
             placeholder={tr("ชื่อตอน (ไม่บังคับ)", "Episode title (optional)")}
             className="min-w-[200px] flex-1 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-subtle)] px-3.5 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--ink-primary)] focus:bg-[var(--bg-surface)]"
@@ -408,6 +410,10 @@ export function StudioComposer({
                       onConfigChange((c) => ({
                         ...c,
                         llm_provider: e.target.value as LLMProvider,
+                        // These belong to the old provider; keeping them would send its key to the new one.
+                        llm_api_key: undefined,
+                        llm_model: undefined,
+                        llm_base_url: undefined,
                       }))
                     }
                     className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-3 py-2 text-sm text-[var(--ink-primary)]"

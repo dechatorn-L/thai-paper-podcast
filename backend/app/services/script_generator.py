@@ -346,8 +346,8 @@ def _split_into_candidate_segments(cleaned_text: str) -> list[str]:
     return segments or ([cleaned_text[:360]] if cleaned_text.strip() else [])
 
 
-def _rank_key_segments(segments: list[str], target_count: int) -> list[str]:
-    """Select the most informative segments while preserving original narrative order."""
+def _rank_key_segments(segments: list[str], target_count: int, doc_ids: list[int]) -> list[str]:
+    """Select the most informative segments, at least one per document, in their original order."""
     if len(segments) <= target_count:
         return segments
 
@@ -372,8 +372,12 @@ def _rank_key_segments(segments: list[str], target_count: int) -> list[str]:
         )
         scored.append((idx, tfidf + bonus))
 
-    top_indices = sorted(idx for idx, _ in sorted(scored, key=lambda x: x[1], reverse=True)[:target_count])
-    return [segments[i] for i in top_indices]
+    ranked = [idx for idx, _ in sorted(scored, key=lambda x: x[1], reverse=True)]
+    best_of_doc: dict[int, int] = {}
+    for idx in ranked:
+        best_of_doc.setdefault(doc_ids[idx], idx)
+    ranked.sort(key=lambda idx: best_of_doc[doc_ids[idx]] != idx)  # stable: the rest stay in score order
+    return [segments[i] for i in sorted(ranked[:target_count])]
 
 
 def _extract_recall_quiz_items(
@@ -413,13 +417,19 @@ def generate_local_extractive_script(
     fallback_reason: str | None = None,
 ) -> GeneratedScript:
     """Zero-API-key Thai podcast script generator using extractive ranking + conversational framing."""
-    segments = _split_into_candidate_segments(cleaned_text)
     is_multi_doc = bool(document_names and len(document_names) > 1)
+    sections = _DOC_SECTION_RE.split(cleaned_text) if is_multi_doc else [cleaned_text]
+    segments: list[str] = []
+    doc_ids: list[int] = []
+    for doc_id, section in enumerate(sections):
+        found = _split_into_candidate_segments(section)
+        segments += found
+        doc_ids += [doc_id] * len(found)
     max_points = _LENGTH_MAX_POINTS[config.length]
     if is_multi_doc:
         max_points = max(max_points, min(6, len(document_names or []) + 1))
 
-    key_segments = _rank_key_segments(segments, target_count=max_points)
+    key_segments = _rank_key_segments(segments, target_count=max_points, doc_ids=doc_ids)
 
     inferred_title = config.title
     if not inferred_title:

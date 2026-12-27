@@ -5,6 +5,7 @@ import {
   Library,
   Plus,
   SplitSquareHorizontal,
+  X,
 } from "lucide-react";
 import {
   createMultiPdfJob,
@@ -109,14 +110,22 @@ function StudioAppShell() {
 
   const [inputMode, setInputMode] = useState<"text" | "pdf">("text");
   const [sourceText, setSourceText] = useState("");
-  const [sourceName, setSourceName] = useState("My Study Notes");
   const [pdfFiles, setPdfFiles] = useState<File[]>([]);
   const [config, setConfig] = useState<GenerationConfig>(DEFAULT_CONFIG);
   const [submitting, setSubmitting] = useState(false);
+  const [formSubmitted, setFormSubmitted] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
   const [activeJob, setActiveJob] = useState<JobDetail | null>(null);
   const [resynthesizing, setResynthesizing] = useState(false);
+
+  // Used until the user types a title. A comparison gets its name from the server.
+  const autoTitle =
+    inputMode === "text"
+      ? samples.find((s) => s.text === sourceText)?.title
+      : pdfFiles.length === 1
+        ? pdfFiles[0].name.replace(/\.pdf$/i, "")
+        : undefined;
 
   const refreshJobs = useCallback(async () => {
     try {
@@ -159,10 +168,7 @@ function StudioAppShell() {
       }
       return merged.slice(0, 5);
     });
-    setConfig((prev) => {
-      if (prev.title?.trim()) return prev;
-      return { ...prev, title: arr[0].name.replace(/\.pdf$/i, "") };
-    });
+    setConfig((prev) => (prev.title?.trim() ? prev : { ...prev, title: undefined }));
     setFormError(null);
   };
 
@@ -179,26 +185,39 @@ function StudioAppShell() {
   const handleLoadSample = (sample: SampleDocument) => {
     setInputMode("text");
     setSourceText(sample.text);
-    setSourceName(sample.title);
-    setConfig((prev) => ({ ...prev, title: sample.title }));
+    setConfig((prev) => ({ ...prev, title: undefined }));
     setFormError(null);
   };
 
-  const handleStartNewEpisode = () => {
+  const closeActiveJob = () => {
+    // A draft stays, and so does the form of a failed episode, for another try.
+    if (formSubmitted && activeJob?.status !== "failed") {
+      setPdfFiles([]);
+      setConfig((prev) => ({ ...prev, title: undefined }));
+    }
+    setFormSubmitted(false);
     setActiveJob(null);
-    setFormError(null);
-    setMainTab("studio");
   };
+
+  const openTab = (tab: MainTab) => {
+    setFormError(null);
+    setMainTab(tab);
+  };
+
+  const handleStartNewEpisode = () => {
+    closeActiveJob();
+    openTab("studio");
+  };
+
+  const showError = (what: string, err: unknown) =>
+    setFormError(err instanceof Error ? `${what}: ${err.message}` : what);
 
   const handleSubmit = async (overrideText?: string, overrideName?: string) => {
     setFormError(null);
     setSubmitting(true);
     try {
-      const customTitle = config.title?.trim();
-      const effectiveConfig: GenerationConfig = {
-        ...config,
-        title: customTitle || overrideName || undefined,
-      };
+      const title = (overrideName ?? config.title ?? autoTitle)?.trim() || undefined;
+      const effectiveConfig: GenerationConfig = { ...config, title };
       let created: JobDetail;
       if (inputMode === "pdf" && !overrideText) {
         if (pdfFiles.length === 0) {
@@ -220,12 +239,9 @@ function StudioAppShell() {
             ),
           );
         }
-        created = await createTextJob(
-          textToSend,
-          customTitle || overrideName || sourceName,
-          effectiveConfig,
-        );
+        created = await createTextJob(textToSend, title ?? "My Study Notes", effectiveConfig);
       }
+      setFormSubmitted(true);
       setActiveJob(created);
       setMainTab("studio");
       void refreshJobs();
@@ -249,6 +265,7 @@ function StudioAppShell() {
   };
 
   const handleSelectLibraryJob = async (jobId: string) => {
+    setFormError(null);
     try {
       const detail = await fetchJob(jobId);
       setActiveJob(detail);
@@ -257,45 +274,36 @@ function StudioAppShell() {
         attachJobMonitor(detail.id);
       }
     } catch (err) {
-      setFormError(
-        err instanceof Error
-          ? err.message
-          : tr("โหลดข้อมูลตอนไม่สำเร็จ", "Could not load episode."),
-      );
+      showError(tr("เปิดตอนนี้ไม่สำเร็จ", "Could not open the episode"), err);
     }
   };
 
   const handleDeleteLibraryJob = async (jobId: string) => {
+    setFormError(null);
     try {
       await deleteJob(jobId);
-      if (activeJob?.id === jobId) setActiveJob(null);
-      void refreshJobs();
-    } catch {
-      // ignore
+      if (activeJob?.id === jobId) closeActiveJob();
+    } catch (err) {
+      showError(tr("ลบตอนนี้ไม่สำเร็จ", "Could not delete the episode"), err);
     }
+    void refreshJobs();
   };
 
   const handleResynthesize = async (editedTurns: ScriptTurn[]) => {
     if (!activeJob) return;
+    setFormError(null);
     setResynthesizing(true);
     try {
       const created = await resynthesizeJob(
         activeJob.id,
         `${activeJob.title} (Edited)`,
         editedTurns,
-        config.speaking_rate,
-        config.add_intro_outro,
-        config.tts_engine,
       );
       setActiveJob(created);
       void refreshJobs();
       attachJobMonitor(created.id);
     } catch (err) {
-      setFormError(
-        err instanceof Error
-          ? err.message
-          : tr("สังเคราะห์เสียงใหม่ไม่สำเร็จ", "Could not re-synthesize audio."),
-      );
+      showError(tr("สังเคราะห์เสียงใหม่ไม่สำเร็จ", "Could not re-synthesize the audio"), err);
     } finally {
       setResynthesizing(false);
     }
@@ -379,7 +387,7 @@ function StudioAppShell() {
                   key={item.id}
                   type="button"
                   aria-current={active ? "page" : undefined}
-                  onClick={() => setMainTab(item.id)}
+                  onClick={() => openTab(item.id)}
                   className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition ${
                     active
                       ? "bg-[var(--bg-deck)] text-white"
@@ -415,7 +423,7 @@ function StudioAppShell() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setMainTab("library")}
+                  onClick={() => openTab("library")}
                   className="text-xs text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                 >
                   {tr("ทั้งหมด", "All")}
@@ -508,7 +516,7 @@ function StudioAppShell() {
                   key={item.id}
                   type="button"
                   aria-current={active ? "page" : undefined}
-                  onClick={() => setMainTab(item.id)}
+                  onClick={() => openTab(item.id)}
                   className={`min-h-[44px] rounded-lg px-2 py-2 text-xs font-semibold transition ${
                     active
                       ? "bg-[var(--bg-deck)] text-white"
@@ -572,6 +580,7 @@ function StudioAppShell() {
               onLoadSample={handleLoadSample}
               onQuickDemoRun={handleQuickDemoRun}
               config={config}
+              autoTitle={autoTitle}
               onConfigChange={setConfig}
               activeVoices={activeVoices}
               onSelectTtsEngine={handleSelectTtsEngine}
@@ -589,6 +598,24 @@ function StudioAppShell() {
               onStartNewEpisode={handleStartNewEpisode}
               onResynthesize={(edited) => void handleResynthesize(edited)}
             />
+          )}
+
+          {/* The composer shows its own errors next to the submit button */}
+          {formError && (mainTab !== "studio" || activeJob) && (
+            <div
+              role="alert"
+              className="sticky bottom-4 z-10 mx-auto mt-5 flex max-w-[960px] items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+            >
+              <p className="min-w-0 break-words">{formError}</p>
+              <button
+                type="button"
+                onClick={() => setFormError(null)}
+                aria-label={tr("ปิดข้อความนี้", "Dismiss this message")}
+                className="-my-1 -mr-2 rounded-full p-1.5 hover:bg-rose-100"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           )}
         </main>
       </div>

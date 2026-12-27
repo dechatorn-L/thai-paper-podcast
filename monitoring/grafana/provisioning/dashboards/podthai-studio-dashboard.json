@@ -13,7 +13,7 @@
       "title": "Active Podcast Jobs",
       "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "targets": [{ "expr": "podcast_active_jobs", "refId": "A" }]
+      "targets": [{ "expr": "sum(podcast_active_jobs)", "refId": "A" }]
     },
     {
       "id": 2,

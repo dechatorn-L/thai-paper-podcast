@@ -37,6 +37,7 @@ async def run_benchmark() -> dict[str, object]:
     with tempfile.TemporaryDirectory(prefix="podthai-bench-") as tmp:
         settings = Settings(
             data_dir=Path(tmp) / "data",
+            database_url="",  # never the real database from .env
             queue_backend="local",
             local_worker_concurrency=4,
             tts_engine="mock",

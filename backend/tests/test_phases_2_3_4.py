@@ -26,7 +26,7 @@ from app.services.pipeline import run_resynthesize_pipeline
 from app.services.samples import SAMPLE_DOCUMENTS, VOICE_OPTIONS
 from app.services.thai_text_engine import apply_custom_pronunciations, chunk_text_smart
 from app.services.tts_engine import resolve_voicestudio_voice, synthesize_chunk
-from app.storage import S3ObjectStorage, build_presigned_get_url
+from app.storage import S3ObjectStorage
 
 
 def _make_wav_bytes(duration_sec: float = 0.25, sample_rate: int = 24000) -> bytes:
@@ -188,11 +188,9 @@ async def test_hosts_keep_distinct_edge_voices_for_voicestudio_profiles(
         job_id="j",
         title="t",
         turns=turns,
-        speaking_rate=1.0,
-        add_intro_outro=False,
+        config=GenerationConfig(add_intro_outro=False, tts_engine=requested_engine),
         store=store,
         settings=settings,
-        tts_engine=requested_engine,
     )
 
     job = await store.get_job("j")
@@ -316,19 +314,7 @@ def test_pronunciation_api_crud_and_live_preview(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_s3_presigned_url_and_upload(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    url = build_presigned_get_url(
-        endpoint_url="http://localhost:9000",
-        bucket="podthai-audio",
-        object_key="episodes/abc123/podcast.mp3",
-        region="us-east-1",
-        access_key="AKIAEXAMPLE",
-        secret_key="SECRETEXAMPLE",
-    )
-    assert "X-Amz-Algorithm=AWS4-HMAC-SHA256" in url
-    assert "X-Amz-Signature=" in url
-    assert "/podthai-audio/episodes/abc123/podcast.mp3?" in url
-
+async def test_s3_upload(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
     class _MockS3Client:
         def __init__(self, *args, **kwargs) -> None:
             pass
@@ -339,10 +325,10 @@ async def test_s3_presigned_url_and_upload(tmp_path, monkeypatch: pytest.MonkeyP
         async def __aexit__(self, *args) -> None:
             pass
 
-        async def put(self, target_url: str, content: bytes, headers: dict):
+        async def request(self, method: str, target_url: str, content: bytes, headers: dict):
             assert "Authorization" in headers
             assert headers["Authorization"].startswith("AWS4-HMAC-SHA256")
-            return httpx.Response(200, request=httpx.Request("PUT", target_url))
+            return httpx.Response(200, request=httpx.Request(method, target_url))
 
     monkeypatch.setattr(httpx, "AsyncClient", _MockS3Client)
     mp3_file = tmp_path / "podcast.mp3"
@@ -360,8 +346,6 @@ async def test_s3_presigned_url_and_upload(tmp_path, monkeypatch: pytest.MonkeyP
     storage = S3ObjectStorage(settings)
     ref = await storage.store_audio("abc123", mp3_file)
     assert ref == "s3://podthai-audio/episodes/abc123/podcast.mp3"
-    signed = storage.build_public_url("abc123", ref)
-    assert "X-Amz-Signature=" in signed
 
 
 # --- Phase 4: Multi-PDF Synthesis, Active Recall Quiz Pauses & Private RSS Feed ---

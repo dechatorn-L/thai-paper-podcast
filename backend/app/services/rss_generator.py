@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from email.utils import format_datetime
+from urllib.parse import quote
 from xml.etree import ElementTree as ET
 
 from app.models import JobDetail, JobStatus
 
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 ATOM_NS = "http://www.w3.org/2005/Atom"
+
+# ElementTree writes these as they are, and one of them makes the whole feed unreadable.
+_NOT_ALLOWED_IN_XML_RE = re.compile(r"[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")
 
 ET.register_namespace("itunes", ITUNES_NS)
 ET.register_namespace("atom", ATOM_NS)
@@ -29,6 +34,7 @@ def build_podcast_rss_xml(
     episodes: list[JobDetail],
     base_url: str,
     feed_path: str = "/api/rss.xml",
+    audio_token: str = "",
     channel_title: str = "PodThai Studio — Thai Study Podcast",
     channel_description: str = (
         "Private AI-generated Thai study & research paper podcasts from PodThai Studio "
@@ -63,6 +69,8 @@ def build_podcast_rss_xml(
         audio_abs = (
             ep.audio_url if ep.audio_url.startswith("http") else f"{clean_base}{ep.audio_url}"
         )
+        if audio_token:  # lets a podcast app fetch audio when the app has a password
+            audio_abs += f"?token={quote(audio_token, safe='')}"
         desc_parts = [f"Source: {ep.source_name}"]
         if ep.source_excerpt:
             desc_parts.append(ep.source_excerpt[:280])
@@ -88,4 +96,4 @@ def build_podcast_rss_xml(
         )
 
     xml_bytes = ET.tostring(rss, encoding="utf-8", xml_declaration=True)
-    return xml_bytes.decode("utf-8")
+    return _NOT_ALLOWED_IN_XML_RE.sub("", xml_bytes.decode("utf-8"))

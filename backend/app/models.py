@@ -4,7 +4,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class JobStatus(StrEnum):
@@ -69,13 +69,15 @@ class PreprocessResult(BaseModel):
 
 class PronunciationRule(BaseModel):
     id: str
-    term: str = Field(..., min_length=1, max_length=120)
-    reading: str = Field(..., min_length=1, max_length=200)
-    notes: str = Field(default="", max_length=200)
+    term: str
+    reading: str
+    notes: str = ""
     created_at: datetime
 
 
 class CreatePronunciationRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)  # before the length check
+
     term: str = Field(..., min_length=1, max_length=120)
     reading: str = Field(..., min_length=1, max_length=200)
     notes: str = Field(default="", max_length=200)
@@ -130,10 +132,12 @@ class CreateTextJobRequest(BaseModel):
 
 
 class ResynthesizeRequest(BaseModel):
+    """Anything left out keeps the value the original episode was made with."""
+
     title: str | None = Field(default=None, max_length=160)
     turns: list[ScriptTurn] = Field(..., min_length=1, max_length=80)
-    speaking_rate: float = Field(default=1.0, ge=0.75, le=1.35)
-    add_intro_outro: bool = True
+    speaking_rate: float | None = Field(default=None, ge=0.75, le=1.35)
+    add_intro_outro: bool | None = None
     tts_engine: TTSEngine | None = None
     custom_pronunciations: dict[str, str] = Field(default_factory=dict)
 
@@ -161,6 +165,7 @@ class PipelineMetrics(BaseModel):
     tts_engine_used: str = "edge"
     tts_fallback_triggered: bool = False
     ocr_pages_count: int = 0
+    unread_pages_count: int = 0  # scanned pages missing from the episode
     source_documents_count: int = 1
     source_pages: int = 0
     source_chars: int = 0

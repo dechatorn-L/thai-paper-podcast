@@ -21,6 +21,16 @@ variable "frontend_image" {
   description = "Container image URI for React/Nginx frontend"
 }
 
+variable "app_password" {
+  type        = string
+  sensitive   = true
+  description = "Password for the whole app. Required, because the service is public. Also ends up in Terraform state"
+  validation {
+    condition     = length(var.app_password) >= 12
+    error_message = "Use at least 12 characters."
+  }
+}
+
 variable "queue_backend" {
   type        = string
   default     = "local"

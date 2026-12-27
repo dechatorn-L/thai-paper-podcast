@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from arq import create_pool
@@ -14,9 +14,29 @@ from arq.connections import ArqRedis, RedisSettings
 from app.config import Settings
 from app.database import JobStore
 from app.models import GenerationConfig, ScriptTurn
-from app.services.pipeline import run_podcast_pipeline, run_resynthesize_pipeline
+from app.services.pipeline import run_audio_stage, run_resynthesize_pipeline
+from app.services.text_stage import run_text_stage
+from app.storage import KEY_SHARE, create_input_storage
 
 logger = logging.getLogger(__name__)
+
+TEXT_QUEUE = "podthai:text"  # the only queue that ever carries a user's API key, and only half of it
+AUDIO_QUEUE = "podthai:audio"
+
+
+def hide_key(key: str) -> tuple[str, bytes]:
+    """Split a user's API key in two: one half goes to Redis, the other (the pad) to the job's inputs.
+
+    Redis writes jobs to disk and keeps them after they finish. The pad is random, as long as the key
+    and used once, so once the worker deletes it, whatever Redis still holds says nothing about the key.
+    """
+    raw = key.encode()
+    pad = secrets.token_bytes(len(raw))
+    return bytes(a ^ b for a, b in zip(raw, pad, strict=True)).hex(), pad
+
+
+def reveal_key(hidden: str, pad: bytes) -> str:
+    return bytes(a ^ b for a, b in zip(bytes.fromhex(hidden), pad, strict=True)).decode()
 
 
 @dataclass
@@ -37,11 +57,11 @@ class JobQueueManager:
         if self.settings.queue_backend == "redis":
             redis_settings = RedisSettings.from_dsn(self.settings.redis_url)
             self._arq_pool = await create_pool(redis_settings)
-            logger.info("JobQueueManager started in REDIS/ARQ mode (%s)", self.settings.redis_url)
+            logger.info("JobQueueManager started in REDIS/ARQ mode")  # REDIS_URL can hold a password
         else:
             # The in-memory queue died with the last process, and pasted text and BYOK keys are never
             # saved, so these jobs cannot be resumed.
-            # shortcut: assumes one API process per data_dir, use QUEUE_BACKEND=redis to run several.
+            # shortcut: assumes one API process per database, use QUEUE_BACKEND=redis to run several.
             interrupted = await self.store.fail_unfinished_jobs(
                 stage_message="งานหยุดเพราะเซิร์ฟเวอร์รีสตาร์ต",
                 error="เซิร์ฟเวอร์รีสตาร์ตระหว่างประมวลผล กรุณาสร้างตอนนี้ใหม่อีกครั้ง",
@@ -82,9 +102,10 @@ class JobQueueManager:
             task = await self._local_queue.get()
             try:
                 if task.kind == "podcast":
-                    await run_podcast_pipeline(
-                        store=self.store, settings=self.settings, **task.kwargs
-                    )
+                    if await run_text_stage(store=self.store, settings=self.settings, **task.kwargs):
+                        await run_audio_stage(
+                            job_id=task.kwargs["job_id"], store=self.store, settings=self.settings
+                        )
                 elif task.kind == "resynth":
                     await run_resynthesize_pipeline(
                         store=self.store, settings=self.settings, **task.kwargs
@@ -104,23 +125,29 @@ class JobQueueManager:
         source_name: str,
         config: GenerationConfig,
         raw_text: str | None = None,
-        pdf_path: Path | None = None,
-        pdf_paths: list[tuple[str, Path]] | None = None,
+        pdf_path: str | None = None,
+        pdf_paths: list[tuple[str, str]] | None = None,
     ) -> None:
         if self.settings.queue_backend == "redis" and self._arq_pool is not None:
             cfg_payload = config.model_dump()
-            if config.llm_api_key:
-                cfg_payload["llm_api_key"] = config.llm_api_key
-            await self._arq_pool.enqueue_job(
-                "arq_run_podcast",
-                job_id=job_id,
-                source_type=source_type,
-                source_name=source_name,
-                config_dict=cfg_payload,
-                raw_text=raw_text,
-                pdf_path=str(pdf_path) if pdf_path else None,
-                pdf_paths=[(name, str(path)) for name, path in pdf_paths] if pdf_paths else None,
-            )
+            try:
+                if config.llm_api_key:
+                    cfg_payload["llm_api_key"], pad = hide_key(config.llm_api_key)
+                    await create_input_storage(self.settings).store_input(job_id, KEY_SHARE, pad)
+                await self._arq_pool.enqueue_job(
+                    "arq_run_podcast",
+                    _queue_name=TEXT_QUEUE,
+                    job_id=job_id,
+                    source_type=source_type,
+                    source_name=source_name,
+                    config_dict=cfg_payload,
+                    raw_text=raw_text,
+                    pdf_path=pdf_path,
+                    pdf_paths=pdf_paths,
+                )
+            except Exception:
+                await self.store.delete_job(job_id)  # no worker will ever see it, so it would wait forever
+                raise
             return
 
         await self._local_queue.put(
@@ -144,35 +171,26 @@ class JobQueueManager:
         job_id: str,
         title: str,
         turns: list[ScriptTurn],
-        speaking_rate: float,
-        add_intro_outro: bool,
-        tts_engine: str | None = None,
-        custom_pronunciations: dict[str, str] | None = None,
+        config: GenerationConfig,
     ) -> None:
         if self.settings.queue_backend == "redis" and self._arq_pool is not None:
-            await self._arq_pool.enqueue_job(
-                "arq_run_resynthesize",
-                job_id=job_id,
-                title=title,
-                turns_dicts=[t.model_dump() for t in turns],
-                speaking_rate=speaking_rate,
-                add_intro_outro=add_intro_outro,
-                tts_engine=tts_engine,
-                custom_pronunciations=custom_pronunciations or {},
-            )
+            try:
+                await self._arq_pool.enqueue_job(
+                    "arq_run_resynthesize",
+                    _queue_name=AUDIO_QUEUE,
+                    job_id=job_id,
+                    title=title,
+                    turns_dicts=[t.model_dump() for t in turns],
+                    config_dict=config.model_dump(),
+                )
+            except Exception:
+                await self.store.delete_job(job_id)  # as in enqueue_podcast
+                raise
             return
 
         await self._local_queue.put(
             _LocalTask(
                 kind="resynth",
-                kwargs={
-                    "job_id": job_id,
-                    "title": title,
-                    "turns": turns,
-                    "speaking_rate": speaking_rate,
-                    "add_intro_outro": add_intro_outro,
-                    "tts_engine": tts_engine,
-                    "custom_pronunciations": custom_pronunciations or {},
-                },
+                kwargs={"job_id": job_id, "title": title, "turns": turns, "config": config},
             )
         )

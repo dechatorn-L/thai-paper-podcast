@@ -174,7 +174,7 @@ export function LibraryPanel({
           {tr(`ไม่พบตอนที่ตรงกับ “${query}”`, `No episodes match “${query}”.`)}
         </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           {filteredJobs.map((job) => {
             const isSelected = job.id === activeJobId;
             const isConfirmingDelete = confirmDeleteId === job.id;

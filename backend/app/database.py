@@ -1,4 +1,4 @@
-"""Async SQLite job & pronunciation dictionary persistence store + in-process SSE event broadcaster."""
+"""Async job & pronunciation dictionary store (SQLite; PostgreSQL in database_pg.py) + in-process SSE event broadcaster."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ import asyncio
 import json
 import uuid
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +14,7 @@ from typing import Any
 
 import aiosqlite
 
+from app.config import Settings
 from app.models import (
     JobDetail,
     JobStatus,
@@ -63,22 +64,41 @@ _SUMMARY_COLUMNS = (
 )
 
 
+PING_TIMEOUT_SEC = 3  # /ready must answer before a load balancer gives up on it
+
+
 def _now_iso() -> str:
     return datetime.now(UTC).isoformat()
 
 
 class JobStore:
+    """Keeps jobs in SQLite. PostgresJobStore runs the same queries through its own _fetch and _execute."""
+
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = defaultdict(set)
 
     @asynccontextmanager
-    async def _connect(self, *, row_factory: bool = False) -> AsyncIterator[aiosqlite.Connection]:
+    async def _connect(self) -> AsyncIterator[aiosqlite.Connection]:
         async with aiosqlite.connect(self.db_path) as db:
             await db.execute("PRAGMA busy_timeout=5000;")
-            if row_factory:
-                db.row_factory = aiosqlite.Row
+            db.row_factory = aiosqlite.Row
             yield db
+
+    async def _fetch(self, sql: str, params: Sequence[Any] = ()) -> list[Any]:
+        """Run one query and return its rows, which are read by column name."""
+        async with self._connect() as db:
+            async with db.execute(sql, params) as cur:
+                rows = list(await cur.fetchall())
+            await db.commit()  # for INSERT ... RETURNING
+            return rows
+
+    async def _execute(self, sql: str, params: Sequence[Any] = ()) -> int:
+        """Run one write and return the number of rows it changed."""
+        async with self._connect() as db:
+            cur = await db.execute(sql, params)
+            await db.commit()
+            return cur.rowcount
 
     async def init(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -87,14 +107,17 @@ class JobStore:
             await db.executescript(_SCHEMA_SQL)
             await db.commit()
 
+    async def close(self) -> None:
+        """SQLite has nothing to close: every query opens its own connection."""
+
     async def ping(self) -> bool:
-        try:
-            async with self._connect() as db:
-                async with db.execute("SELECT 1") as cur:
-                    row = await cur.fetchone()
-                    return row is not None and row[0] == 1
-        except Exception:
+        query = asyncio.create_task(self._fetch("SELECT 1"))
+        # Not asyncio.timeout(): on a hung connection it would also wait for the cancelled query to clean up.
+        await asyncio.wait({query}, timeout=PING_TIMEOUT_SEC)
+        if not query.done():
+            query.cancel()
             return False
+        return query.exception() is None
 
     def subscribe(self, job_id: str) -> asyncio.Queue[dict[str, Any]]:
         q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=32)
@@ -133,29 +156,27 @@ class JobStore:
         now = now_dt.isoformat()
         excerpt = source_excerpt[:600]
         stage_message = "รอคิวประมวลผล..."
-        async with self._connect() as db:
-            await db.execute(
-                """
-                INSERT INTO jobs (
-                    id, title, source_name, source_type, status, progress,
-                    stage_message, config_json, source_excerpt, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    job_id,
-                    title,
-                    source_name,
-                    source_type,
-                    JobStatus.QUEUED.value,
-                    0,
-                    stage_message,
-                    json.dumps(config_dict, ensure_ascii=False),
-                    excerpt,
-                    now,
-                    now,
-                ),
-            )
-            await db.commit()
+        await self._execute(
+            """
+            INSERT INTO jobs (
+                id, title, source_name, source_type, status, progress,
+                stage_message, config_json, source_excerpt, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                job_id,
+                title,
+                source_name,
+                source_type,
+                JobStatus.QUEUED.value,
+                0,
+                stage_message,
+                json.dumps(config_dict, ensure_ascii=False),
+                excerpt,
+                now,
+                now,
+            ),
+        )
 
         return JobDetail(
             id=job_id,
@@ -226,9 +247,7 @@ class JobStore:
                 values.append(val)
 
         values.append(job_id)
-        async with self._connect() as db:
-            await db.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id = ?", values)
-            await db.commit()
+        await self._execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id = ?", values)
 
         self._broadcast(
             job_id,
@@ -243,23 +262,20 @@ class JobStore:
 
     async def fail_unfinished_jobs(self, *, stage_message: str, error: str) -> int:
         """Close every queued or running job. Only safe while nothing else is processing jobs."""
-        async with self._connect() as db:
-            cur = await db.execute(
-                "UPDATE jobs SET status = ?, progress = 100, stage_message = ?, error = ?, updated_at = ? "
-                "WHERE status NOT IN (?, ?)",
-                (
-                    JobStatus.FAILED.value,
-                    stage_message,
-                    error,
-                    _now_iso(),
-                    JobStatus.COMPLETED.value,
-                    JobStatus.FAILED.value,
-                ),
-            )
-            await db.commit()
-            return cur.rowcount
+        return await self._execute(
+            "UPDATE jobs SET status = ?, progress = 100, stage_message = ?, error = ?, updated_at = ? "
+            "WHERE status NOT IN (?, ?)",
+            (
+                JobStatus.FAILED.value,
+                stage_message,
+                error,
+                _now_iso(),
+                JobStatus.COMPLETED.value,
+                JobStatus.FAILED.value,
+            ),
+        )
 
-    def _row_to_detail(self, row: aiosqlite.Row) -> JobDetail:
+    def _row_to_detail(self, row: Any) -> JobDetail:
         return JobDetail(
             id=row["id"],
             title=row["title"],
@@ -293,47 +309,29 @@ class JobStore:
         )
 
     async def get_job(self, job_id: str) -> JobDetail | None:
-        async with self._connect(row_factory=True) as db:
-            async with db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)) as cur:
-                row = await cur.fetchone()
-                return self._row_to_detail(row) if row else None
+        rows = await self._fetch("SELECT * FROM jobs WHERE id = ?", (job_id,))
+        return self._row_to_detail(rows[0]) if rows else None
 
     async def get_job_progress(self, job_id: str) -> dict[str, Any] | None:
         """Lightweight 5-column query for SSE status streaming without reading JSON blobs."""
-        async with self._connect(row_factory=True) as db:
-            async with db.execute(
-                "SELECT id, status, progress, stage_message, error FROM jobs WHERE id = ?",
-                (job_id,),
-            ) as cur:
-                row = await cur.fetchone()
-                if not row:
-                    return None
-                return {
-                    "job_id": row["id"],
-                    "status": row["status"],
-                    "progress": row["progress"],
-                    "stage_message": row["stage_message"],
-                    "error": row["error"],
-                }
+        rows = await self._fetch(
+            "SELECT id AS job_id, status, progress, stage_message, error FROM jobs WHERE id = ?",
+            (job_id,),
+        )
+        return dict(rows[0]) if rows else None
 
     async def get_audio_ref(self, job_id: str) -> str | None:
-        async with self._connect() as db:
-            async with db.execute("SELECT audio_path FROM jobs WHERE id = ?", (job_id,)) as cur:
-                row = await cur.fetchone()
-                return str(row[0]) if row and row[0] else None
+        rows = await self._fetch("SELECT audio_path FROM jobs WHERE id = ?", (job_id,))
+        return (rows[0]["audio_path"] or None) if rows else None
 
     async def get_audio_path(self, job_id: str) -> Path | None:
         ref = await self.get_audio_ref(job_id)
         return None if (not ref or ref.startswith("s3://")) else Path(ref)
 
     async def list_jobs(self, limit: int = 30) -> list[JobSummary]:
-        async with self._connect(row_factory=True) as db:
-            async with db.execute(
-                f"SELECT {_SUMMARY_COLUMNS} FROM jobs ORDER BY created_at DESC LIMIT ?",
-                (limit,),
-            ) as cur:
-                rows = await cur.fetchall()
-
+        rows = await self._fetch(
+            f"SELECT {_SUMMARY_COLUMNS} FROM jobs ORDER BY created_at DESC LIMIT ?", (limit,)
+        )
         return [
             JobSummary(
                 id=row["id"],
@@ -353,75 +351,55 @@ class JobStore:
         ]
 
     async def list_completed_jobs(self, limit: int = 50) -> list[JobDetail]:
-        async with self._connect(row_factory=True) as db:
-            async with db.execute(
-                "SELECT * FROM jobs WHERE status = ? AND audio_path IS NOT NULL ORDER BY created_at DESC LIMIT ?",
-                (JobStatus.COMPLETED.value, limit),
-            ) as cur:
-                rows = await cur.fetchall()
+        rows = await self._fetch(
+            "SELECT * FROM jobs WHERE status = ? AND audio_path IS NOT NULL ORDER BY created_at DESC LIMIT ?",
+            (JobStatus.COMPLETED.value, limit),
+        )
         return [self._row_to_detail(row) for row in rows]
 
     async def delete_job(self, job_id: str) -> bool:
-        async with self._connect() as db:
-            cur = await db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
-            await db.commit()
-            return cur.rowcount > 0
+        return await self._execute("DELETE FROM jobs WHERE id = ?", (job_id,)) > 0
 
     # --- Custom Pronunciation Dictionary ---
 
+    def _row_to_rule(self, row: Any) -> PronunciationRule:
+        return PronunciationRule(
+            id=row["id"],
+            term=row["term"],
+            reading=row["reading"],
+            notes=row["notes"] or "",
+            created_at=datetime.fromisoformat(row["created_at"]),
+        )
+
     async def list_pronunciations(self) -> list[PronunciationRule]:
-        async with self._connect(row_factory=True) as db:
-            async with db.execute("SELECT * FROM pronunciation_rules ORDER BY created_at DESC") as cur:
-                rows = await cur.fetchall()
-        return [
-            PronunciationRule(
-                id=row["id"],
-                term=row["term"],
-                reading=row["reading"],
-                notes=row["notes"] or "",
-                created_at=datetime.fromisoformat(row["created_at"]),
-            )
-            for row in rows
-        ]
+        rows = await self._fetch("SELECT * FROM pronunciation_rules ORDER BY created_at DESC")
+        return [self._row_to_rule(row) for row in rows]
 
     async def get_pronunciation_dict(self) -> dict[str, str]:
-        async with self._connect() as db:
-            async with db.execute("SELECT term, reading FROM pronunciation_rules") as cur:
-                rows = await cur.fetchall()
-        return {str(term): str(reading) for term, reading in rows}
+        rows = await self._fetch("SELECT term, reading FROM pronunciation_rules")
+        return {row["term"]: row["reading"] for row in rows}
 
     async def upsert_pronunciation(
         self, *, term: str, reading: str, notes: str = ""
     ) -> PronunciationRule:
-        clean_term = term.strip()
-        clean_reading = reading.strip()
-        clean_notes = notes.strip()
-        now = _now_iso()
-        rule_id = uuid.uuid4().hex[:10]
-
-        async with self._connect(row_factory=True) as db:
-            async with db.execute(
-                """
-                INSERT INTO pronunciation_rules (id, term, reading, notes, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(term) DO UPDATE SET reading = excluded.reading, notes = excluded.notes
-                RETURNING id, term, reading, notes, created_at
-                """,
-                (rule_id, clean_term, clean_reading, clean_notes, now),
-            ) as cur:
-                row = await cur.fetchone()
-            await db.commit()
-            assert row is not None
-            return PronunciationRule(
-                id=row["id"],
-                term=row["term"],
-                reading=row["reading"],
-                notes=row["notes"] or "",
-                created_at=datetime.fromisoformat(row["created_at"]),
-            )
+        rows = await self._fetch(
+            """
+            INSERT INTO pronunciation_rules (id, term, reading, notes, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(term) DO UPDATE SET reading = excluded.reading, notes = excluded.notes
+            RETURNING id, term, reading, notes, created_at
+            """,
+            (uuid.uuid4().hex[:10], term.strip(), reading.strip(), notes.strip(), _now_iso()),
+        )
+        return self._row_to_rule(rows[0])
 
     async def delete_pronunciation(self, rule_id: str) -> bool:
-        async with self._connect() as db:
-            cur = await db.execute("DELETE FROM pronunciation_rules WHERE id = ?", (rule_id,))
-            await db.commit()
-            return cur.rowcount > 0
+        return await self._execute("DELETE FROM pronunciation_rules WHERE id = ?", (rule_id,)) > 0
+
+
+def create_job_store(settings: Settings) -> JobStore:
+    if not settings.database_url:
+        return JobStore(settings.db_path)
+    from app.database_pg import PostgresJobStore  # it subclasses JobStore, so not at the top
+
+    return PostgresJobStore(settings.database_url)

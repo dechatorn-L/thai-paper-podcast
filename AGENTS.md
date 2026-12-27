@@ -7,25 +7,27 @@ timestamps, Thai TTS text normalization, and production DevOps observability.
 ## Architecture & Source Map
 
 - `backend/app/main.py` — FastAPI REST API, Multi-PDF upload, Custom Pronunciation CRUD, TTS engine and voice catalogs, Private RSS 2.0 feed, SSE event stream (`/api/jobs/{id}/events`), static/S3 audio downloads, `/health`, `/ready`, `/metrics`.
+- `backend/app/access.py` — Optional HTTP Basic password for the whole app (`APP_PASSWORD`); `/health`, `/ready` and `/metrics` stay open, and `RSS_FEED_TOKEN` opens only the feed and its audio.
 - `backend/app/services/pdf_extractor.py` & `ocr_service.py` — PyMuPDF text extraction, repeated header/footer stripping, Multi-PDF comparative extraction, and Scanned PDF OCR fallback (BYOK Gemini/OpenAI Vision + Tesseract CLI).
 - `backend/app/services/thai_text_engine.py` — Clean-room open-source Thai PDF artifact repair, Custom Pronunciation Dictionary application, Protected-Span detector (stack-based balanced brackets, formulas, numbers, URLs, tech terms), Thai speech normalization, and boundary-safe smart chunker.
 - `backend/app/services/script_generator.py` — Solo, 2-Host, Multi-Paper Comparative, and Active Recall Quiz script generator supporting Gemini REST, OpenAI-compatible REST (BYOK), and Smart Local Extractive fallback.
 - `backend/app/services/tts_engine.py` — Pluggable TTS synthesis (`edge` Microsoft Neural Thai voices; `mock` FFmpeg sine generator for offline CI; `voicestudio` local GPU `openbmb/VoxCPM2` REST API + CLI adapter with automatic fallback, API-only: deliberately absent from the UI and the `/api/voices` and `/api/tts/engines` catalogs because deployed servers do not have it).
 - `backend/app/services/audio_stitcher.py` & `rss_generator.py` — FFmpeg audio pipeline (uniform 24kHz WAV normalization, speaker-switch & 3.5s Active Recall thinking pauses, studio intro/outro chimes, EBU R128 `-16 LUFS` mastering to 192kbps MP3, exact turn timestamps via `ffprobe`) + RSS 2.0/iTunes XML feed generator.
-- `backend/app/storage.py` — Pluggable `LocalDiskStorage` and zero-dependency `S3ObjectStorage` (MinIO / Cloudflare R2 / GCS with AWS SigV4 PUT & presigned URLs).
-- `backend/app/services/pipeline.py` — End-to-end async job runner and edited-script resynthesis runner with Prometheus instrumentation.
-- `backend/app/queue.py` & `backend/app/worker.py` — Dual-mode queue (`local` in-process `asyncio.Queue` for dev; `redis` ARQ pool + standalone worker container for Docker/production).
-- `backend/app/database.py` — Async SQLite (WAL mode) job + pronunciation dictionary store & in-process SSE event broadcaster.
+- `backend/app/storage.py` — Pluggable `LocalDiskStorage` and zero-dependency `S3ObjectStorage` (MinIO / Cloudflare R2 / GCS with AWS SigV4). The API streams uploaded audio from the private bucket; it redirects listeners only when `S3_PUBLIC_BASE_URL` is set. With `QUEUE_BACKEND=redis` and S3 (`Settings.worker_has_own_disk`) the API and the worker share no disk: uploaded PDFs and the BYOK key share travel through S3 under `inputs/{job_id}/` (`store_input` / `read_input` / `delete_inputs`) and are deleted when the script is written. Never hand a worker a local path.
+- `backend/app/services/text_stage.py` & `pipeline.py` — The two halves of a job. `run_text_stage` extracts, cleans, writes the script and saves it with the job. `run_audio_stage` in `pipeline.py` reads it back from the database, then does TTS, FFmpeg and upload; `run_resynthesize_pipeline` (edited scripts) is there too. The stages share nothing but the job's row, because they may run on different machines.
+- `backend/app/services/script_export.py` — Renders the `.md` / `.json` script download from the database; no script file is kept on disk.
+- `backend/app/queue.py` & `backend/app/worker.py` — Dual-mode queue (`local` in-process `asyncio.Queue` for dev, both stages in one process; `redis` ARQ pool + worker containers for Docker/production). `TextWorkerSettings` reads `podthai:text` and passes only the job ID on to `podthai:audio`, which `AudioWorkerSettings` reads; edited scripts go straight to `podthai:audio`; `WorkerSettings` serves both queues in one process. A failed audio stage raises ARQ's `Retry` (`MAX_TRIES`), and the job is not marked failed before the last try. Each worker serves its own `/metrics` on `WORKER_METRICS_PORT` (9100, inside the Docker network only); give new metric labels a starting 0 in `metrics.py`, or `rate()` misses their first job.
+- `backend/app/database.py` & `database_pg.py` — Job + pronunciation dictionary store & in-process SSE event broadcaster. `create_job_store` picks SQLite (WAL mode, the default) or PostgreSQL (`DATABASE_URL`, `asyncpg` pool). Both run the same queries, written with `?` placeholders in `database.py`; a new column goes into `_SCHEMA_SQL` there and into `schema_pg.sql`.
 - `frontend/src/` — React 19 + TypeScript (strict) + Vite + Tailwind CSS v4 studio UI (`PodcastPlayer`, `TranscriptView`, `PipelineStepper`, `PreprocessInspector` + Pronunciation Dictionary, `MetricsPanel`, `LibraryPanel` + Private RSS Feed).
-- `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/` (Terraform, PostgreSQL DDL, Caddyfile), `fly.toml`, `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack.
+- `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/` (Terraform, Caddyfile), `backend/fly.toml` (deploy from `backend/`), `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack.
 
 ## Essential Invariants (Do Not Break)
 
 1. **PyMuPDF Thai Extraction:** NEVER pass `sort=True` to `page.get_text("text")` in `pdf_extractor.py`. PyMuPDF's `sort=True` drops Thai combining vowels and tone marks due to overlapping/zero-width glyph bounding boxes.
 2. **Thai Text Preprocessor Integrity:** Keep `thai_text_engine.py` 100% clean-room open-source. Never split across Protected Spans (balanced brackets, formatted numbers, formulas, versions, currencies) or detach Thai combining marks (`\u0e31`, `\u0e34-\u0e3a`, `\u0e47-\u0e4e`) from their base consonant. Always preserve Thai PDF PUA repair (`\uf700-\uf71a`) and decomposed `ำ` normalization.
-3. **BYOK Secret Safety:** `GenerationConfig.llm_api_key` uses `exclude=True`. NEVER persist user-supplied API keys into SQLite `config_json`, logs, script artifacts, or HTTP responses. Never commit `.env` files.
+3. **BYOK Secret Safety:** `GenerationConfig.llm_api_key` uses `exclude=True`. NEVER persist user-supplied API keys into the database (`config_json`), logs, script artifacts, or HTTP responses, and never put them on the `podthai:audio` queue. Never commit `.env` files.
 4. **Graceful Degradation:** If a Cloud LLM provider is selected without a key or fails transiently, `script_generator.py` must increment `podcast_llm_fallbacks_total` and fall back cleanly to `local_extractive` instead of failing the job.
-5. **Dual-Mode Queue & Offline CI:** Keep `QUEUE_BACKEND=local` working without Redis, `QUEUE_BACKEND=redis` working with `arq app.worker.WorkerSettings`, and `TTS_ENGINE=mock` working offline so CI passes reliably without external network calls.
+5. **Dual-Mode Queue & Offline CI:** Keep `QUEUE_BACKEND=local` working without Redis, `QUEUE_BACKEND=redis` working with `arq app.worker.TextWorkerSettings` + `arq app.worker.AudioWorkerSettings` and with `arq app.worker.WorkerSettings` alone, and `TTS_ENGINE=mock` working offline so CI passes reliably without external network calls.
 6. **FFmpeg Concat Portability:** Always write forward-slash absolute paths in FFmpeg concat lists so audio stitching works identically on Windows and Linux containers.
 
 ## Verification Commands
@@ -37,6 +39,9 @@ Run these after changing code (report which commands were actually run):
 cd backend
 .venv\Scripts\ruff.exe check app tests
 .venv\Scripts\pytest.exe -v
+# The PostgreSQL tests are skipped unless TEST_DATABASE_URL is set (CI sets it). To run them here:
+#   docker run -d --rm --name podthai-test-pg -e POSTGRES_PASSWORD=test-only -p 127.0.0.1:55432:5432 postgres:16-alpine
+#   $env:TEST_DATABASE_URL = "postgresql://postgres:test-only@127.0.0.1:55432/postgres"
 
 # Frontend typecheck + unit tests + production build
 cd frontend

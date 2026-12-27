@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import math
 import shutil
 
 import httpx
@@ -17,11 +18,21 @@ from app.models import GenerationConfig, LLMProvider
 logger = logging.getLogger(__name__)
 
 _OCR_CONCURRENCY = 3
+_MAX_PAGE_PIXELS = 8_000_000  # an A3 page at 160 dpi needs 5 million
 _OCR_PROMPT = (
     "คุณคือระบบ OCR สำหรับเอกสารวิชาการภาษาไทยและอังกฤษ "
     "จงถอดข้อความทั้งหมดจากภาพหน้าเอกสารนี้อย่างถูกต้องตามลำดับการอ่าน "
     "รักษาตัวเลข สูตร เปอร์เซ็นต์ และศัพท์เทคนิคให้ครบถ้วน ห้ามแต่งข้อความเพิ่มและไม่ต้องใส่คำอธิบายเสริม"
 )
+
+
+def _render_page_png(page: pymupdf.Page, dpi: int) -> bytes:
+    """Render at `dpi`, or lower for a huge page: its size comes from the uploaded file."""
+    area = max(1.0, page.rect.width * page.rect.height)
+    zoom = min(dpi / 72, math.sqrt(_MAX_PAGE_PIXELS / area))
+    pixmap = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom))
+    pixmap.set_dpi(dpi, dpi)
+    return pixmap.tobytes("png")
 
 
 def _render_pages_png_bytes(
@@ -30,7 +41,7 @@ def _render_pages_png_bytes(
     """Open the PDF once and render all requested scanned pages to PNG bytes."""
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
-        return {idx: doc[idx].get_pixmap(dpi=dpi).tobytes("png") for idx in page_indices}
+        return {idx: _render_page_png(doc[idx], dpi) for idx in page_indices}
     finally:
         doc.close()
 

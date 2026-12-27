@@ -1,5 +1,7 @@
 # Full Production Observability + Object Storage + PostgreSQL Override Stack
 # Usage: docker compose -f docker-compose.yml -f docker-compose.observability.yml up --build
+# Needs S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY and GRAFANA_PASSWORD in .env. The admin ports listen on this
+# machine only; from elsewhere use a tunnel, e.g. ssh -L 3000:localhost:3000 user@server
 
 services:
   postgres:
@@ -11,66 +13,79 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-podthai_dev_pass}
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-podthai} -d ${POSTGRES_DB:-podthai}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-podthai} -d ${POSTGRES_DB:-podthai}"]
       interval: 10s
       timeout: 3s
       retries: 5
 
   minio:
-    image: minio/minio:RELEASE.2025-02-07T23-21-09Z
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z  # Pigsty fork: minio/minio and minio/mc are gone from Docker Hub
     restart: unless-stopped
     command: server /data --console-address ":9001"
     environment:
-      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-podthaiadmin}
-      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-podthaiadmin123}
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env (8+ characters)}
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
 
   minio-init:
-    image: minio/mc:latest
+    image: pgsty/mc:RELEASE.2026-12-26T00-00-00Z
+    restart: on-failure  # MinIO may not be up yet
     depends_on:
       - minio
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env (8+ characters)}
+      S3_BUCKET: ${S3_BUCKET:-podthai-audio}
     entrypoint: >
-      /bin/sh -c "
-      sleep 3;
-      mc alias set local http://minio:9000 $${MINIO_ROOT_USER:-podthaiadmin} $${MINIO_ROOT_PASSWORD:-podthaiadmin123};
-      mc mb --ignore-existing local/$${S3_BUCKET:-podthai-audio};
-      mc anonymous set download local/$${S3_BUCKET:-podthai-audio};
-      exit 0;
-      "
+      /bin/sh -c '
+      sleep 3 &&
+      mc alias set local http://minio:9000 "$$MINIO_ROOT_USER" "$$MINIO_ROOT_PASSWORD" &&
+      mc mb --ignore-existing "local/$$S3_BUCKET"
+      '
 
   api:
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
+      STORAGE_BACKEND: s3  # fixed: .env copied from .env.example says local
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
       S3_BUCKET: ${S3_BUCKET:-podthai-audio}
       S3_REGION: ${S3_REGION:-us-east-1}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-podthaiadmin}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-podthaiadmin123}
-      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-http://localhost:9000/podthai-audio}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env (8+ characters)}
+      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-}
       DATABASE_URL: postgresql://${POSTGRES_USER:-podthai}:${POSTGRES_PASSWORD:-podthai_dev_pass}@postgres:5432/${POSTGRES_DB:-podthai}
       VOICESTUDIO_URL: ${VOICESTUDIO_URL:-http://host.docker.internal:3900}
     extra_hosts:
       - "host.docker.internal:host-gateway"
 
-  worker:
+  text-worker: &worker
+    volumes: !reset []  # shares no disk with the API, so it can also run on another machine (needs Compose 2.24+)
+    depends_on:
+      postgres:
+        condition: service_healthy
     environment:
-      STORAGE_BACKEND: ${STORAGE_BACKEND:-s3}
+      STORAGE_BACKEND: s3  # fixed: .env copied from .env.example says local
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://minio:9000}
       S3_BUCKET: ${S3_BUCKET:-podthai-audio}
       S3_REGION: ${S3_REGION:-us-east-1}
-      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-podthaiadmin}
-      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-podthaiadmin123}
-      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-http://localhost:9000/podthai-audio}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID in .env}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY in .env (8+ characters)}
+      S3_PUBLIC_BASE_URL: ${S3_PUBLIC_BASE_URL:-}
       DATABASE_URL: postgresql://${POSTGRES_USER:-podthai}:${POSTGRES_PASSWORD:-podthai_dev_pass}@postgres:5432/${POSTGRES_DB:-podthai}
       VOICESTUDIO_URL: ${VOICESTUDIO_URL:-http://host.docker.internal:3900}
     extra_hosts:
       - "host.docker.internal:host-gateway"
+
+  audio-worker:
+    <<: *worker
+    volumes: !reset []  # again, because the merge above does not carry !reset over
 
   prometheus:
     image: prom/prometheus:v2.55.1
@@ -79,7 +94,7 @@ services:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.retention.time=15d"
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - prometheus_data:/prometheus
@@ -91,10 +106,10 @@ services:
     restart: unless-stopped
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_USER:-admin}
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-podthai-grafana}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?set GRAFANA_PASSWORD in .env}
       GF_USERS_ALLOW_SIGN_UP: "false"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     volumes:
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
       - grafana_data:/var/lib/grafana
