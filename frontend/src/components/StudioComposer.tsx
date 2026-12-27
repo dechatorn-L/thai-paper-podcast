@@ -458,7 +458,7 @@ export function StudioComposer({
                             }))
                           }
                           placeholder={
-                            config.llm_provider === "gemini" ? "gemini-2.5-flash" : "gpt-4o-mini"
+                            config.llm_provider === "gemini" ? "gemini-3.5-flash-lite" : "gpt-6-luna"
                           }
                           className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-surface)] px-2.5 py-2 font-mono text-xs"
                         />

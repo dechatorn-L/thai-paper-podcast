@@ -60,7 +60,6 @@ async def _ocr_page_gemini_vision(
                 ]
             }
         ],
-        "generationConfig": {"temperature": 0.0},
     }
     # Header, not ?key=: httpx logs full URLs and puts them in its error messages.
     resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
@@ -80,7 +79,6 @@ async def _ocr_page_openai_vision(
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     payload = {
         "model": model,
-        "temperature": 0.0,
         "messages": [
             {
                 "role": "user",
