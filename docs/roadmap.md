@@ -1,6 +1,6 @@
 # Roadmap — PodThai Studio
 
-แผนพัฒนาครบทั้ง 4 เฟสสำหรับ **Thai Study / Paper-to-Podcast Generator** ตั้งแต่ MVP ใช้งานจริงไปจนถึงระบบ Local GPU TTS, Cloud Observability และ Multi-Paper Study Companion
+แผนพัฒนา 5 เฟสของ **Thai Study / Paper-to-Podcast Generator** เฟส 1 ถึง 4 เสร็จแล้ว ส่วนเฟส 5 เสร็จเฉพาะโค้ด ยังไม่ได้ deploy
 
 คำศัพท์เฉพาะอ้างอิงจาก [GLOSSARY.md](../GLOSSARY.md) และการตัดสินใจด้านสถาปัตยกรรมอยู่ใน [docs/adr/](./adr/)
 
@@ -13,6 +13,7 @@
 **ส่งมอบแล้ว:**
 - **PDF & Thai NLP Engine:** PyMuPDF extraction (แก้ปัญหาสระ/วรรณยุกต์ไทยหายจาก `sort=True`), ลบ Header/Footer/เลขหน้าซ้ำ, ซ่อม Thai PDF PUA glyphs (`\uf700–\uf71a`), Protected-Span smart chunker และ Thai TTS normalizer ([ADR 0002](./adr/0001-architecture-and-thai-pdf-decisions.md))
 - **Script Generator:** รองรับ Solo & 2-Host, 3 สไตล์ (`conversational`, `academic`, `exam_prep`), 3 ระดับความยาว, Gemini & OpenAI-compatible BYOK + Smart Local Extractive fallback ([ADR 0003](./adr/0001-architecture-and-thai-pdf-decisions.md))
+  - **ปรับ 2026-12-28:** เปลี่ยนโมเดลเริ่มต้นเป็น `gemini-3.5-flash-lite` และ `gpt-6-luna` เพราะ Google เลิก `gemini-2.5-flash` แล้ว และ OpenAI จะปิด `gpt-4o-mini` วันที่ 14 มกราคม 2027 พร้อมเลิกส่ง `temperature` ซึ่งโมเดลรุ่นใหม่อาจไม่รับ ทดสอบด้วย API จำลองเท่านั้น ยังไม่ได้ลองกับคีย์จริง
 - **TTS & FFmpeg Mastering:** Edge-TTS เสียงไทย 2 พิธีกร (`Premwadee`, `Niwat`) + FFmpeg `loudnorm -16 LUFS` + Studio Chimes + `ffprobe` exact timestamps ([ADR 0004](./adr/0001-architecture-and-thai-pdf-decisions.md))
   - **ปรับ 2026-12-26:** เปลี่ยนเสียงเริ่มต้นของพิธีกร A เป็น `en-US-AvaMultilingualNeural` เพราะ `Premwadee` ตอบสำเร็จแค่ 2 จาก 12 ครั้งที่ทดสอบ (WebSocket ปิดด้วย code 1006) ขณะที่เสียงอื่นใช้ได้ปกติ
 - **Async API & Web Studio:** FastAPI + SQLite WAL + Dual-Mode Queue (`local` / `redis` ARQ) + SSE live stepper + Synced Transcript & Inline Resynthesize + Thai NLP Inspector + Prometheus `/metrics`
@@ -55,10 +56,26 @@
 
 ---
 
+## เฟส 5: แยก API กับ Worker คนละเครื่อง และเตรียมเปิดสาธารณะ (โค้ดเสร็จ 2026-12-27, พักการ deploy)
+
+**เป้าหมาย:** ให้ API กับ worker รันคนละเครื่องได้จริง มองเห็นปัญหาจาก Grafana และ alert และเปิดให้คนอื่นใช้ได้โดยไม่โดนส่งงานจนเครื่องไม่ไหว
+
+**ส่งมอบแล้ว** (เหตุผลอยู่ใน [ADR 0005–0009](./adr/0005-phase-5-separate-machines-and-public-server.md) รายละเอียดอยู่ใน[แผนเฟส 5](./phase5-cloud-devops-plan.md)):
+- **Metrics ของ worker:** worker ทุกตัวเปิด `/metrics` ที่พอร์ต 9100 และ Prometheus หาเจอเองเมื่อเพิ่มจำนวน
+- **PostgreSQL:** ใช้เมื่อตั้ง `DATABASE_URL` ถ้าไม่ตั้งยังเป็น SQLite
+- **ไม่แชร์ดิสก์:** PDF ส่งผ่าน S3 และถูกลบเมื่อเขียนสคริปต์เสร็จ
+- **แยก `text-worker` กับ `audio-worker`:** เพิ่มจำนวนแยกกันได้ และลองเสียงใหม่ได้โดยไม่เรียก LLM ซ้ำ
+- **Progress แบบสดและ alert:** ส่งผ่าน Redis Pub/Sub และมีกฎ alert 4 ข้อใน Prometheus
+- **ชุดเปิดสาธารณะ:** จำกัดงานต่อ IP กับจำนวนหน้า PDF, `docker-compose.vps.yml` หลัง Caddy และ[คู่มือ Azure VM](./deploy-azure.md)
+
+**ยังเหลือ:** deploy ขึ้น Azure VM จริง ซึ่งจะทำตอนใส่ผลงานในพอร์ต
+
+---
+
 ## หลักฐานการตรวจสอบล่าสุด
 
-- **Backend (2026-12-27):** `ruff check app tests` 0 errors · `pytest -v` **144/144 passed** (ครอบคลุม Phase 1–4 ครบทุกโมดูล และ 7 เคสรันกับ PostgreSQL 16 จริง)
-- **Frontend (2026-12-27):** `tsc --noEmit` 0 errors · `vitest run` **17/17 passed** · `vite build` ผ่าน
+- **Backend (2026-12-28):** `ruff check app tests` 0 errors · `pytest` **152/152 passed** (7 เคสรันกับ PostgreSQL 16 จริง และ 1 เคสกับ Redis 7 จริง)
+- **Frontend (2026-12-28):** `tsc --noEmit` 0 errors · `vitest run` **17/17 passed** · `vite build` ผ่าน
 - **Docker Compose (2026-12-27):** `docker compose config -q` และ `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` ผ่านทั้งคู่
 - **Docker จริง (2026-12-27):** build image ทั้งสามและรัน stack เต็มบน Docker Desktop ผ่านทุก service สร้างตอนด้วยเสียง Edge ยาว 188 วินาทีผ่าน Redis worker (RTF 0.053), เปรียบเทียบ 2 PDF, สังเคราะห์ใหม่, ฟัง เลื่อน ดาวน์โหลดผ่าน API, RSS token และลบไฟล์ใน MinIO ใช้ได้ bucket ไม่เปิดสาธารณะ งานที่ค้างอยู่ทำต่อจนเสร็จหลัง restart worker
 - **Metrics ของ worker (2026-12-27, เฟส 5 งานที่ 1):** รัน worker 2 ตัวบน Docker, Prometheus เห็น `podthai-api` และ `podthai-worker` ทั้ง 2 ตัวเป็น `up` ส่ง 6 งานแล้ว Grafana นับครบ 6 (ตัวละ 3) และ P95 Stage Latency, RTF, TTS Chunks, Fallback กับ Job Submissions มีค่าจริงทุกแผง

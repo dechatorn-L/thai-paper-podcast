@@ -15,7 +15,7 @@
 | 3 | P1 (✅ เสร็จ 2026-12-27) | เดิมไฟล์ PDF ที่อัปโหลดและไฟล์ `script.md`/`script.json` อ้างอิง path บนดิสก์เครื่อง API โดยตรง | `backend/app/main.py`, `backend/app/storage.py`, `backend/app/services/pipeline.py` | ถ้า API และ Worker อยู่คนละโหนดโดยไม่มี shared volume งาน PDF จะหาไฟล์ไม่เจอและโหลดสคริปต์ไม่ได้ (404) |
 | 4 | P1 (✅ เสร็จ 2026-12-27) | เดิมใช้ ARQ Worker ตัวเดียวรันทั้งขั้น Text/LLM และขั้น Audio/TTS/FFmpeg | `backend/app/worker.py`, `backend/app/queue.py`, `backend/app/services/text_stage.py`, `backend/app/services/pipeline.py`, `docker-compose.yml` | scale งาน I/O (PDF/OCR/LLM) แยกจากงานหนัก (TTS/FFmpeg) ไม่ได้ และถ้า TTS พังต้องเริ่มสร้างสคริปต์ใหม่ |
 | 5 | P1 (✅ เสร็จ 2026-12-27) | เดิม SSE `/api/jobs/{id}/events` แจ้งเตือนผ่าน RAM ของโปรเซสเดียว ทำให้โหมด Redis ต้องตกไป poll ฐานข้อมูลทุก 0.6 วินาที และยังไม่มี Alert Rules | `backend/app/main.py`, `backend/app/database.py`, `monitoring/prometheus/` | เพิ่ม query ไปยังฐานข้อมูลโดยไม่จำเป็นเมื่อมีผู้ใช้ดูหน้าจอพร้อมกันหลายคน และไม่มีการแจ้งเตือนเมื่อระบบช้าหรือพัง |
-| 6 | P0 | Observability Stack รันบน Docker จริงแล้ว (2026-12-27) แต่ยังไม่ได้ Deploy ขึ้น Public Cloud URL และยังไม่มี Rate Limit สำหรับ Public Demo | `infra/terraform/main.tf`, `backend/fly.toml`, `infra/vps/Caddyfile`, `README.md` | ขาด Live URL และภาพหลักฐาน Grafana/Load Test จริงสำหรับนำเสนอและใส่ Portfolio |
+| 6 | P0 (โค้ดเสร็จ 2026-12-27, ยังไม่ deploy) | Observability Stack รันบน Docker จริงแล้ว (2026-12-27) และจำกัดงานต่อ IP แล้ว แต่ยังไม่ได้ Deploy ขึ้น Public Cloud URL | `infra/terraform/main.tf`, `backend/fly.toml`, `infra/vps/Caddyfile`, `README.md` | ขาด Live URL และภาพหลักฐาน Grafana/Load Test จริงสำหรับนำเสนอและใส่ Portfolio |
 
 ## 2. รายละเอียดงานต่อยอดทั้ง 6 หัวข้อ
 

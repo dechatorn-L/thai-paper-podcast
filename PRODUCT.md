@@ -21,7 +21,7 @@ Convert PDF documents and study notes into natural-sounding Thai **Solo Explaine
 2. **Optional Enhanced Scripting (BYOK):** Users who want conversational NotebookLM-style rewriting can select Google Gemini or any OpenAI-compatible endpoint (OpenAI, Groq, OpenRouter, Ollama) and supply an ephemeral API key per request. In production, custom endpoints are limited to `LLM_ALLOWED_ORIGINS`.
 3. **Production / DevOps Deployment:** The same codebase deploys via `docker compose up --build` with Nginx reverse proxy, FastAPI gateway, Redis + ARQ background workers (one queue for scripts, one for audio, so a failed TTS call is retried without paying for the LLM again), persistent volume storage, health/readiness probes, and Prometheus metrics. Setting `APP_PASSWORD` puts one shared password in front of the whole app; there are no user accounts.
 
-## Core Behavior & Features (All 4 Phases Implemented)
+## Core Behavior & Features
 
 - **Document Ingestion (Single, Multi-PDF & OCR Fallback):**
   - Drag-and-drop single `.pdf` upload or **Multi-PDF comparative synthesis** (`2–5` PDFs via `/api/jobs/multi-pdf`), validated by `.pdf` extension, `%PDF` header, and 20 MB per-file limit, or direct text paste.
@@ -43,8 +43,8 @@ Convert PDF documents and study notes into natural-sounding Thai **Solo Explaine
 
 ## Evidence on Hand
 
-- **Backend Static & Automated Suite (2026-12-27):** `ruff check app tests` (0 errors); `pytest -v` (**144/144 passed**, 7 of them against a real PostgreSQL 16, covering Phase 1–4: Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
-- **Frontend Verification (2026-12-27):** `tsc --noEmit` (0 errors), `vitest run` (**17/17 passed**), `vite build` (clean production bundle).
+- **Backend Static & Automated Suite (2026-12-28):** `ruff check app tests` (0 errors); `pytest` (**152/152 passed**, 7 of them against a real PostgreSQL 16 and 1 against a real Redis 7, covering Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
+- **Frontend Verification (2026-12-28):** `tsc --noEmit` (0 errors), `vitest run` (**17/17 passed**), `vite build` (clean production bundle).
 - **Docker Config Check (2026-12-27):** `docker compose config -q` (exit code 0) and `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` (exit code 0).
 - **Full-Stack Load Test (2026-12-27):** `loadtest/k6-script.js` through nginx on Docker with the mock voice: 25 concurrent users, 3,714 requests, 0 failures, P95 10.57 ms; all 344 submitted episodes finished, at 80 / 151 / 215 per minute with 1 / 2 / 4 `audio-worker` replicas.
 - **Concurrent Load Benchmark (2026-12-24):** `loadtest/run_local_benchmark.py` — **146.5 RPS** (`P95 = 155.71 ms`) on `/api/preprocess/preview`; 8 concurrent Duo/Solo + Active Recall jobs produced **278.72s** audio in **18.96s** (**avg RTF = 0.233x**, **14.7 audio-min/wall-min**).

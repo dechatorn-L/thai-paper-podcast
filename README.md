@@ -8,7 +8,7 @@
 
 ---
 
-## จุดเด่นของระบบครบทั้ง 4 เฟส (Key Features)
+## จุดเด่นของระบบ (Key Features)
 
 1. **Single PDF, Multi-PDF Comparative Synthesis & Scanned PDF OCR Fallback**
    - รองรับการลากวางไฟล์ PDF เดี่ยว หรือ **อัปโหลดพร้อมกัน 2–5 ไฟล์ (`POST /api/jobs/multi-pdf`)** เพื่อสรุปเปรียบเทียบจุดเหมือน จุดต่าง และข้อสรุปร่วมในตอนเดียว
@@ -192,7 +192,7 @@ k6 run -e BASE_URL=http://localhost:8080 loadtest/k6-script.js
 | โหมดการทำงาน | Script Engine | TTS Engine | Storage & Compute | ต้นทุนโดยประมาณ / 1,000 นาทีเสียง |
 | :--- | :--- | :--- | :--- | :---: |
 | **Zero-Cost Local / Edge** | `local_extractive` (\$0) | `Edge-TTS` (\$0) | Local / Free-tier VPS | **\$0.00** |
-| **Cloud Production (Gemini + R2)** | `gemini-2.5-flash` (BYOK) | `Edge-TTS` | Cloud Run + Cloudflare R2 (1.5 GB) | **~\$0.45 – \$1.10** |
+| **Cloud Production (Gemini + R2)** | `gemini-3.5-flash-lite` (BYOK) | `Edge-TTS` | Cloud Run + Cloudflare R2 (1.5 GB) | **~\$0.45 – \$1.10** |
 
 ตัวเลขแถว Cloud Production คิดเฉพาะตอนที่เครื่องทำงาน ไม่รวมค่าเปิดเครื่องทิ้งไว้ตลอดเดือน (ดูหัวข้อ Deploy ขึ้น Fly.io หรือ Cloud Run)
 
@@ -218,7 +218,7 @@ k6 run -e BASE_URL=http://localhost:8080 loadtest/k6-script.js
 ## การรันชุดทดสอบ (Automated Testing)
 
 ```powershell
-# Backend: Lint + Unit/Regression/Integration Tests (Phase 1–4)
+# Backend: Lint + Unit/Regression/Integration Tests
 cd backend
 .venv\Scripts\ruff.exe check app tests
 .venv\Scripts\pytest.exe -v
@@ -241,11 +241,21 @@ docker compose -f docker-compose.yml -f docker-compose.observability.yml config 
 ## เอกสารประกอบโปรเจกต์ (Project Docs)
 
 - [AGENTS.md](./AGENTS.md) — คู่มือสถาปัตยกรรม, คำสั่งรัน/ทดสอบ และข้อห้ามสำคัญสำหรับ Agent/ผู้พัฒนา
-- [PRODUCT.md](./PRODUCT.md) — สเปกผลิตภัณฑ์, กลุ่มผู้ใช้, ความสามารถครบ 4 เฟส และหลักฐานผลการทดสอบ
-- [DESIGN.md](./DESIGN.md) — ระบบออกแบบ UI (`Warm Broadcast Studio`), ชุดสี, ฟอนต์ และเลย์เอาต์
+- [PRODUCT.md](./PRODUCT.md) — สเปกผลิตภัณฑ์, กลุ่มผู้ใช้, ความสามารถ และหลักฐานผลการทดสอบ
+- [DESIGN.md](./DESIGN.md) — ระบบออกแบบ UI (`Editorial Paper & Studio Ink`), ชุดสี, ฟอนต์ และเลย์เอาต์
 - [GLOSSARY.md](./GLOSSARY.md) — พจนานุกรมคำศัพท์ Thai NLP, Audio/TTS และ DevOps ประจำโปรเจกต์
 - [docs/project-context.md](./docs/project-context.md) — บริบท เป้าหมายวิชา DevOps & Cloud, DevOps Checklist 6 ข้อ และคำค้นสำหรับ Portfolio
-- [docs/roadmap.md](./docs/roadmap.md) — สถานะการพัฒนาครบทั้ง 4 เฟส
+- [docs/roadmap.md](./docs/roadmap.md) — สถานะการพัฒนาทั้ง 5 เฟส
 - [docs/phase5-cloud-devops-plan.md](./docs/phase5-cloud-devops-plan.md) — แผนและสถานะของเฟส 5
+- [docs/audit-workflow.md](./docs/audit-workflow.md) — ขั้นตอนตรวจบั๊ก ช่องโหว่ และวัดคุณภาพทีละส่วน
 - [docs/deploy-azure.md](./docs/deploy-azure.md) — ขั้นตอนเปิดใช้งานบน Azure VM พร้อมค่าใช้จ่าย
 - [docs/adr/0001-architecture-and-thai-pdf-decisions.md](./docs/adr/0001-architecture-and-thai-pdf-decisions.md) — บันทึกการตัดสินใจเชิงสถาปัตยกรรม (ADR 0001–0004)
+- [docs/adr/0005-phase-5-separate-machines-and-public-server.md](./docs/adr/0005-phase-5-separate-machines-and-public-server.md) — การตัดสินใจของเฟส 5 (ADR 0005–0009)
+
+---
+
+## License
+
+โค้ดในโปรเจกต์นี้ใช้ [AGPL-3.0](./LICENSE) นำไปใช้และแก้ไขได้ แต่ถ้าแจกจ่ายต่อ หรือแก้แล้วเปิดเป็นบริการให้คนอื่นใช้ผ่านเครือข่าย ต้องเปิดโค้ดให้ผู้ใช้ด้วย ที่เลือกแบบนี้เพราะ [PyMuPDF](https://pymupdf.readthedocs.io/en/latest/about.html) ซึ่งใช้อ่าน PDF เป็น AGPL-3.0 เช่นกัน
+
+ไฟล์ใน `.agents/skills/` เป็นงานของผู้พัฒนาคนอื่น จึงไม่อยู่ใต้ license นี้

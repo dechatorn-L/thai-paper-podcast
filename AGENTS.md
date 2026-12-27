@@ -132,3 +132,4 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 - [GLOSSARY.md](./GLOSSARY.md) — Shared Thai NLP, audio, and DevOps terminology.
 - [docs/roadmap.md](./docs/roadmap.md) — Phased project roadmap and open decisions.
 - [docs/adr/0001-architecture-and-thai-pdf-decisions.md](./docs/adr/0001-architecture-and-thai-pdf-decisions.md) — Key engineering decision records.
+- [docs/adr/0005-phase-5-separate-machines-and-public-server.md](./docs/adr/0005-phase-5-separate-machines-and-public-server.md) — Phase 5 decisions: PostgreSQL, S3 inputs, split workers, Pub/Sub, single VM.
