@@ -65,7 +65,7 @@ docker run --rm -v "${PWD}/monitoring/prometheus:/rules:ro" -w /rules --entrypoi
 
 ## Project Editing Workflow & Skill Routing
 
-Follow this 5-step loop whenever editing PodThai Studio so all 6 workspace skills in `.agents/skills/` work together without overlapping or conflicting:
+Follow this 5-step loop whenever editing PodThai Studio so all 8 workspace skills in `.agents/skills/` work together without overlapping or conflicting:
 
 0. **Skill & Plan Announcement Before Editing (Mandatory for non-trivial tasks):** Before editing files on any non-trivial task (beyond a 1–2 line trivial fix), tell the user: (a) which skills will be used and for what, (b) which workspace skills will **not** be used and why, and (c) a short `step → verify` plan. Wait for confirmation before large refactors or structural changes.
 1. **Scope & Think Before Coding (`karpathy-guidelines` + `ponytail`):** Read the touched files, callers, tests, and config first. Surface assumptions or ambiguity before editing; for multi-step changes, state a short `step → verify` plan.
@@ -90,6 +90,8 @@ Follow this 5-step loop whenever editing PodThai Studio so all 6 workspace skill
 | `ui-ux-pro-max` | Targeted UX/a11y bugs or React/Tailwind patterns | Local BM25 lookup (`scripts/search.py`) for WCAG, layout, stack rules |
 | `frontend-design` | Brand-new page/surface or full visual redesign | Distinctive aesthetic direction & two-pass layout plan |
 | `humanizer` | Docs, README, reports, presentation & UI copy | Natural prose without AI tells (never on code) |
+| `ponytail-audit` | Audit rounds in [docs/audit-workflow.md](./docs/audit-workflow.md) | Read-only audit of one part of the system; every finding needs a concrete case |
+| `diagnosing-bugs` | A bug whose cause is not obvious, or that comes and goes | A command that goes red on the bug first, then the cause |
 
 ## Coding Discipline — Ponytail (Always-On)
 
