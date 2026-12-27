@@ -1,89 +1,41 @@
 ---
 name: PodThai Studio
-description: Warm Broadcast Studio design system for Thai Study & Paper-to-Podcast Generator
+description: Editorial Paper & Studio Ink design system for Thai study podcasts — warm paper surfaces paired with a high-contrast dark broadcast deck
 colors:
-  primary: "#F59E0B"
-  primary-hover: "#FBBF24"
-  primary-subtle: "rgba(245, 158, 11, 0.10)"
-  host-a: "#10B981"
-  host-b: "#38BDF8"
-  danger: "#F43F5E"
-  canvas-bg: "#0C0D10"
-  surface: "#14161D"
-  surface-inset: "#0D0F14"
-  surface-card: "#13151B"
-  text-main: "#F2EFEA"
-  text-secondary: "#D4D4D8"
-  text-muted: "#A1A1AA"
-  border-subtle: "#27272A"
-  border-strong: "#3F3F46"
+  bg-canvas: "#F6F4EF"
+  bg-sidebar: "#EFECE5"
+  bg-surface: "#FFFFFF"
+  bg-subtle: "#FAF8F4"
+  bg-muted: "#EFEAE0"
+  bg-deck: "#191816"
+  bg-deck-elevated: "#252320"
+  accent: "#C94520"
+  accent-bright: "#E85D35"
+  accent-soft: "#FDF1EC"
+  host-a: "#16654E"
+  host-a-soft: "#EEF7F4"
+  host-b: "#1D4ED8"
+  host-b-soft: "#EFF5FF"
+  recall: "#6D28D9"
+  recall-soft: "#F5F1FD"
+  ink-primary: "#1A1816"
+  ink-secondary: "#4E4841"
+  ink-muted: "#696259"
+  border-hairline: "#E4DDD2"
+  border-strong: "#CCC4B7"
 typography:
-  sans: '"IBM Plex Sans Thai", "Noto Sans Thai", system-ui, sans-serif'
-  mono: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace'
-  title:
-    fontSize: "1.125rem"
-    fontWeight: 600
-    lineHeight: 1.35
-  body:
-    fontSize: "0.875rem"
-    fontWeight: 400
-    lineHeight: 1.65
-  telemetry:
-    fontSize: "0.75rem"
-    fontWeight: 500
-    fontFamily: "mono"
-rounded:
-  md: "8px"
-  lg: "12px"
-  xl: "16px"
-  pill: "9999px"
-spacing:
-  card-padding: "20px"
-  section-gap: "24px"
-  grid-gap: "16px"
+  display: '"Inter", "Noto Sans Thai", system-ui, sans-serif'
+  sans: '"Inter", "Noto Sans Thai", system-ui, sans-serif'
+  mono: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace'
 ---
 
-# Design System: PodThai Studio
+# Design System: PodThai Studio (Editorial Paper & Studio Ink)
 
-## Overview
+## Direction
 
-**Creative North Star: "Warm Broadcast Studio"**
+PodThai Studio pairs calm editorial paper surfaces with a high-contrast dark broadcast deck (`#191816`), taking cues from focused reading tools and tactile studio hardware.
 
-PodThai Studio blends the tactile clarity of a late-night audio mastering console with clean Thai editorial reading comfort. Dark charcoal-obsidian surfaces reduce eye fatigue while studying long papers, warm studio amber marks primary recording/generation actions and live playback position, and distinct speaker accents immediately separate 2-Host dialogue turns at a glance.
-
-**Key Characteristics:**
-- Dark studio console canvas (`#0C0D10`) with subtle amber and sky ambient radial washes (never harsh neon).
-- Strict visual hierarchy separating **Source & Configuration** (left 5 columns) from **Live Production Stage, Player & Synced Transcript** (right 7 columns).
-- Monospace telemetry (`JetBrains Mono`) reserved exclusively for timestamps (`00:14`), file sizes, chunk counts, Protected Spans, and DevOps metrics (`RTF`, stage latencies).
-- Generous Thai line-height (`1.6–1.65`) so Thai stacked vowels and tone marks never clip or collide.
-
-## Color System
-
-### Brand & Playback Accent
-- **Studio Amber (`#F59E0B` / `#FBBF24`)**: Primary generate CTA, audio playback scrubber fill, active navigation tab, live equalizer animation, and active transcript highlight border.
-
-### Semantic Speaker & Pipeline Accents
-- **Host A — Studio Emerald (`#10B981`)**: Speaker badge for Host A (`พี่มิน`), completed pipeline stages, healthy FFmpeg/API status dot, and Protected-Span verification pills.
-- **Host B — Broadcast Sky (`#38BDF8`)**: Speaker badge for Host B (`น้องต้น`) in 2-Host dialogue transcripts.
-- **Alert Rose (`#F43F5E`)**: Validation errors, failed job stage banners, mute state, and delete hover state.
-
-### Surfaces & Borders
-- **Canvas Ground (`#0C0D10`)**: Root background.
-- **Panel Surface (`#14161D`)**: Primary workspace cards, stepper card, and navigation container.
-- **Inset Control (`#0D0F14`)**: Textareas, drop zones, selects, and sub-cards.
-- **Hairline Border (`#27272A`)**: Quiet structural separation without heavy drop shadows.
-
-## Typography
-
-- **Primary Thai/Latin UI Font:** `IBM Plex Sans Thai` (weights 300–700) — balanced Thai loop proportions paired cleanly with English technical acronyms (`FastAPI`, `FFmpeg`, `FP16`).
-- **Telemetry & Code Font:** `JetBrains Mono` (weights 400–600) — tabular readability for audio clocks, chunk metrics, Protected Span tags, and Prometheus endpoints.
-
-## Layout & Component Patterns
-
-1. **Sticky Studio Header:** Single-row bar with brand emblem + version badge, 3-tab segmented switcher (`Podcast Studio` | `Thai NLP Inspector` | `คลังพอดแคสต์`), and live backend health pill (`FFmpeg OK · LOCAL · EDGE`).
-2. **12-Column Split Studio (`lg:grid-cols-12`):**
-   - Left (`lg:col-span-5`): 2 stacked cards — *1. Document Source (Text/PDF)* and *2. Format, Script Engine & Advanced Voice Settings*.
-   - Right (`lg:col-span-7`): Contextual stage — Idle onboarding card → Live 5-stage `PipelineStepper` → Mastered `PodcastPlayer` + 3 inspection sub-tabs (`Synced Transcript`, `Thai Chunks`, `Pipeline Telemetry`).
-3. **Interactive Timeline with Turn Ticks:** The audio progress bar displays vertical hairline tick marks at every `turn.start_sec` so users can visually see where speakers alternate before scrubbing.
-4. **Synced Transcript Cards:** Clicking any turn seeks audio immediately. The currently playing turn elevates with an amber border (`border-amber-400/60`), subtle amber surface tint (`bg-amber-500/10`), and live `กำลังพูด` pill. Toggling `ดูคำอ่าน TTS-Normalized` reveals an inset box underneath each turn without cluttering the default reading view.
-5. **Motion Discipline:** Motion is strictly functional — subtle equalizer bars only while audio is actively playing, smooth progress transitions on SSE stage updates, and no gratuitous decorative animations.
+- **Single Clean Typeface for Thai & Latin:** `Inter` paired with `Noto Sans Thai` across headings, controls, and reading body (`15.5px` / `1.85` line-height in transcripts) so Thai vowels, tone marks, and English terms stay crisp and consistent on Windows and macOS. Monospace is reserved strictly for timecodes, URLs, and API keys.
+- **Focused Single-Column Composer & Full Listening Stage:** Left navigation rail (`248px`) holds `+ สร้างตอนใหม่`, section navigation, and recent episodes. The Studio switches cleanly between a centered, low-noise **Create View** (`max-w-[700px]`) and a centered **Listening & Reading Stage** (`max-w-[960px]`) whenever an episode is running or playing.
+- **Signature Contrast — Dark Studio Deck:** `PodcastPlayer` sits in warm charcoal (`#191816`) with an interactive draggable 64-bar waveform scrubber, live active-speaker readout, and vermilion (`#E85D35`) transport controls directly above the synced transcript sheet.
+- **Consistent Surfaces & Accessibility:** Cards use `16px` (`rounded-2xl`) radius with a single elevation signal (hairline border on paper cards; soft drop shadow reserved for the dark player deck). Speaker turns distinguish Host A (Forest `#16654E`), Host B (Cobalt `#1D4ED8`), and Active Recall (Plum `#6D28D9`) via subtle tints and leading speaker pills rather than one-sided accent bars. Every interactive control carries a visible keyboard focus ring, tabular numerals for timecodes/metrics, and `prefers-reduced-motion` support.

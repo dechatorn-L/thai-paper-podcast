@@ -19,7 +19,8 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
-    DATA_DIR=/data
+    DATA_DIR=/data \
+    APP_ENV=production
 
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ffmpeg curl && \

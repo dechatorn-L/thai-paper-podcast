@@ -1,4 +1,4 @@
-name: CI — Lint, Regression Tests, Frontend Build & Docker
+name: CI — Lint, Regression Tests, Audio RTF Gate, Frontend Build & Docker
 
 on:
   push:
@@ -8,11 +8,23 @@ on:
 
 jobs:
   backend-tests:
-    name: Backend (Ruff + Thai NLP Regression + FFmpeg Integration)
+    name: Backend (Ruff + Thai NLP Regression + FFmpeg Integration + RTF Gate)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - "5432:5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
 
@@ -31,7 +43,21 @@ jobs:
         run: .venv/bin/ruff check app tests
 
       - name: Run Pytest Suite
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:ci-only@localhost:5432/postgres
         run: .venv/bin/pytest -v
+
+      - name: Run Audio/RTF Regression Gate
+        working-directory: .
+        run: |
+          backend/.venv/bin/python -c "
+          import asyncio, json
+          from loadtest.run_local_benchmark import run_benchmark
+          res = asyncio.run(run_benchmark())
+          print(json.dumps(res, indent=2))
+          assert res['preprocess_preview']['p95_ms'] < 250, 'Preprocess P95 latency exceeded 250ms'
+          assert res['async_podcast_jobs']['avg_rtf'] < 1.0, 'Audio RTF regression: avg_rtf >= 1.0'
+          "
 
   frontend-tests:
     name: Frontend (TypeCheck + Vitest + Production Build)
@@ -68,8 +94,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Validate docker-compose.yml
-        run: docker compose config -q
+      - name: Validate docker-compose.yml & observability stack
+        env:
+          S3_ACCESS_KEY_ID: ci-only
+          S3_SECRET_ACCESS_KEY: ci-only-secret
+          GRAFANA_PASSWORD: ci-only
+        run: |
+          docker compose config -q
+          docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q
+
+      - name: Check Prometheus config & test alert rules
+        run: >
+          docker run --rm -v "$PWD/monitoring/prometheus:/rules:ro" -w /rules --entrypoint sh prom/prometheus:v2.55.1
+          -c "promtool check config prometheus.yml && promtool test rules alerts_test.yml"
 
       - name: Build backend & frontend images
         run: docker compose build api frontend

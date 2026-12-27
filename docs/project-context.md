@@ -31,14 +31,14 @@
 
 ## 3. DevOps & AI Production Checklist (เกณฑ์ 6 ข้อสำหรับยกระดับพอร์ตโฟลิโอ)
 
-| ข้อ | เกณฑ์มาตรฐาน Production | สถานะปัจจุบันในโปรเจกต์ | งานต่อยอด (Phase ถัดไป) |
+| ข้อ | เกณฑ์มาตรฐาน Production | สถานะปัจจุบันในโปรเจกต์ | งานต่อยอด / Runtime Deployment |
 | :-: | :--- | :---: | :--- |
-| 1 | **Containerization:** Multi-stage `Dockerfile` + `docker-compose.yml` รันทั้งระบบด้วยคำสั่งเดียว | ✅ ทำแล้ว | ทดสอบ `docker compose up --build` เต็มสแต็กบน Docker Desktop |
-| 2 | **CI/CD สำหรับ AI:** GitHub Actions รัน Lint + Unit/Regression Tests + Build Docker | ✅ ทำแล้ว | เพิ่ม Audio/RTF Regression Threshold Gate ใน PR |
-| 3 | **AI Observability & Metrics:** เก็บ P95 Latency ราย stage, **RTF**, Fallback Rate, Job Counters | ✅ Core Done (`/metrics`) | เพิ่ม Prometheus + Grafana Dashboard ใน Compose |
-| 4 | **Async Architecture & Reliability:** `FastAPI` + `Redis/ARQ` + SSE + `/health` `/ready` + Graceful Degradation | ✅ ทำแล้ว | เพิ่ม Worker Autoscaling & Dead-letter Handling |
-| 5 | **Cloud Deployment & IaC:** Deploy ขึ้น Cloud จริง (HTTPS) + สคริปต์ Provisioning / Terraform | ⏳ Phase 3 | Deploy บน Cloud Run / Fly.io / VPS + Object Storage (R2/S3) |
-| 6 | **Load Testing & Cost Report:** ทดสอบโหลดด้วย `k6` / `Locust` และสรุป RPS + ต้นทุนใน `README.md` | ⏳ Phase 3 | รัน Benchmark concurrent requests และบันทึกผล |
+| 1 | **Containerization:** Multi-stage `Dockerfile` + `docker-compose.yml` รันทั้งระบบด้วยคำสั่งเดียว | ✅ ทำครบแล้ว | รัน `docker compose up --build` เมื่อเปิด Docker Desktop |
+| 2 | **CI/CD สำหรับ AI:** GitHub Actions รัน Lint + Unit/Regression Tests + Audio/RTF Gate + CD GHCR | ✅ ทำครบแล้ว | Push tag `v*` เพื่อ trigger CD workflow |
+| 3 | **AI Observability & Metrics:** เก็บ P95 Latency ราย stage, **RTF**, OCR, Fallback Rate + Prometheus/Grafana | ✅ ทำครบแล้ว | เปิด Grafana `:3000` ผ่าน `docker-compose.observability.yml` |
+| 4 | **Async Architecture & Reliability:** `FastAPI` + `Redis/ARQ` + SSE + `/health` `/ready` + LLM/TTS Fallbacks | ✅ ทำครบแล้ว | ใช้ Edge-TTS และสลับเสียงสำรองอัตโนมัติเมื่อเสียงหลักล่ม |
+| 5 | **Cloud Deployment & IaC:** S3/MinIO/R2 SigV4 Storage + PostgreSQL + Terraform Cloud Run + Fly.io + Caddy | ✅ ทำครบแล้ว (IaC พร้อม) | รัน `terraform apply` หรือ `fly deploy` (จาก `backend/`) ด้วยบัญชีผู้ใช้ |
+| 6 | **Load Testing & Cost Report:** สคริปต์ `k6` + `Locust` + Python Benchmark พร้อมผลวัดจริงและต้นทุนใน `README.md` | ✅ ทำครบแล้ว | `k6` บน stack เต็ม: 25 ผู้ใช้พร้อมกัน ล้มเหลว 0, P95 10.57 ms, avg RTF 0.179x (เสียง mock) |
 
 ---
 

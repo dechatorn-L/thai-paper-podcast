@@ -5,8 +5,11 @@ import type {
   JobProgressEvent,
   JobSummary,
   PreprocessResult,
+  PronunciationRule,
+  RssFeedInfo,
   SampleDocument,
   ScriptTurn,
+  TTSEngineStatus,
   VoiceOption,
 } from "./types";
 
@@ -36,6 +39,10 @@ export function fetchVoices(): Promise<VoiceOption[]> {
   return requestJson<VoiceOption[]>("/api/voices");
 }
 
+export function fetchTtsEngines(): Promise<TTSEngineStatus[]> {
+  return requestJson<TTSEngineStatus[]>("/api/tts/engines");
+}
+
 export function fetchSamples(): Promise<SampleDocument[]> {
   return requestJson<SampleDocument[]>("/api/samples");
 }
@@ -52,10 +59,35 @@ export function deleteJob(jobId: string): Promise<void> {
   return requestJson<void>(`/api/jobs/${jobId}`, { method: "DELETE" });
 }
 
+export function fetchRssInfo(): Promise<RssFeedInfo> {
+  return requestJson<RssFeedInfo>("/api/rss/info");
+}
+
+export function fetchPronunciations(): Promise<PronunciationRule[]> {
+  return requestJson<PronunciationRule[]>("/api/pronunciations");
+}
+
+export function createPronunciation(
+  term: string,
+  reading: string,
+  notes = "",
+): Promise<PronunciationRule> {
+  return requestJson<PronunciationRule>("/api/pronunciations", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ term, reading, notes }),
+  });
+}
+
+export function deletePronunciation(ruleId: string): Promise<void> {
+  return requestJson<void>(`/api/pronunciations/${ruleId}`, { method: "DELETE" });
+}
+
 export function previewPreprocess(
   text: string,
   maxChunkChars: number,
   stripCitations: boolean,
+  customPronunciations: Record<string, string> = {},
 ): Promise<PreprocessResult> {
   return requestJson<PreprocessResult>("/api/preprocess/preview", {
     method: "POST",
@@ -64,6 +96,7 @@ export function previewPreprocess(
       text,
       max_chunk_chars: maxChunkChars,
       strip_citations: stripCitations,
+      custom_pronunciations: customPronunciations,
     }),
   });
 }
@@ -94,22 +127,28 @@ export function createPdfJob(file: File, config: GenerationConfig): Promise<JobD
   });
 }
 
+export function createMultiPdfJob(files: File[], config: GenerationConfig): Promise<JobDetail> {
+  const form = new FormData();
+  for (const file of files) {
+    form.append("files", file);
+  }
+  form.append("config_json", JSON.stringify(config));
+  return requestJson<JobDetail>("/api/jobs/multi-pdf", {
+    method: "POST",
+    body: form,
+  });
+}
+
+/** The server reuses the speed, voice engine and readings the episode was made with. */
 export function resynthesizeJob(
   jobId: string,
   title: string,
   turns: ScriptTurn[],
-  speakingRate: number,
-  addIntroOutro: boolean,
 ): Promise<JobDetail> {
   return requestJson<JobDetail>(`/api/jobs/${jobId}/resynthesize`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      title,
-      turns,
-      speaking_rate: speakingRate,
-      add_intro_outro: addIntroOutro,
-    }),
+    body: JSON.stringify({ title, turns }),
   });
 }
 

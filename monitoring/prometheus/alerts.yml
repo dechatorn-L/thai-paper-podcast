@@ -1,0 +1,42 @@
+# Shown at http://localhost:9090/alerts. Nothing sends them to a person yet: that takes an Alertmanager.
+# Tested by alerts_test.yml.
+groups:
+  - name: podthai
+    rules:
+      - alert: TargetDown
+        # Workers are found through DNS, so one that is gone can have no `up` at all instead of 0.
+        expr: |
+          up{job=~"podthai-.*"} == 0
+          or absent(up{job="podthai-text-worker"})
+          or absent(up{job="podthai-audio-worker"})
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} is not answering"
+
+      - alert: HighJobFailureRate
+        # At least 2 failures, because one can simply be a bad PDF.
+        expr: |
+          sum(increase(podcast_jobs_completed_total{status="failed"}[10m]))
+            / sum(increase(podcast_jobs_completed_total[10m])) > 0.2
+          and sum(increase(podcast_jobs_completed_total{status="failed"}[10m])) > 1.5
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of episodes failed in the last 10 minutes"
+
+      - alert: HighAudioRTF
+        expr: histogram_quantile(0.95, sum by (le) (rate(podcast_audio_rtf_bucket[10m]))) > 1.2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Making an episode takes longer than listening to it (P95 RTF {{ $value | humanize }})"
+
+      - alert: TTSFallbackSpike
+        expr: sum(increase(podcast_tts_fallbacks_total[15m])) > 5
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value | humanize }} text chunks used a substitute voice in the last 15 minutes"

@@ -16,5 +16,5 @@
 | **Real-Time Factor (RTF)** | อัตราส่วน `เวลาที่ใช้ประมวลผลทั้งหมด / ความยาวไฟล์เสียงที่ได้` เช่น `RTF = 0.62x` หมายถึงสร้างเสียง 100 วินาทีเสร็จภายใน 62 วินาที (ยิ่งต่ำกว่า 1.0 ยิ่งเร็วกว่าเรียลไทม์) |
 | **BYOK (Bring Your Own Key)** | การให้ผู้ใช้กรอก API Key ของ Gemini หรือ OpenAI-compatible ผ่านหน้าเว็บเพื่อใช้เฉพาะคำขอนั้นๆ โดยไม่บันทึกลงฐานข้อมูลหรือไฟล์ |
 | **Graceful Degradation** | กลไกทำงานต่อได้ไม่ล่มเมื่อบริการภายนอกมีปัญหา เช่น สลับจาก Cloud LLM มาใช้ `local_extractive` อัตโนมัติพร้อมบันทึกตัวนับใน Prometheus (`podcast_llm_fallbacks_total`) |
-| **Dual-Mode Queue** | ระบบคิวที่สลับได้ผ่าน `QUEUE_BACKEND`: โหมด `local` ใช้ `asyncio.Queue` ภายในโปรเซสสำหรับรันเดี่ยว และโหมด `redis` ใช้ Redis + ARQ Worker แยก Container สำหรับ Production |
+| **Dual-Mode Queue** | ระบบคิวที่สลับได้ผ่าน `QUEUE_BACKEND`: โหมด `local` ใช้ `asyncio.Queue` ภายในโปรเซสสำหรับรันเดี่ยว และโหมด `redis` ใช้ Redis + ARQ Worker แยก Container สำหรับ Production โดยคิว `podthai:text` เขียนสคริปต์แล้วส่งต่อให้คิว `podthai:audio` ทำเสียง |
 | **SSE (Server-Sent Events)** | ช่องทางสตรีมความคืบหน้าของงานแบบทางเดียวจาก FastAPI ไปยังเบราว์เซอร์ (`/api/jobs/{id}/events`) เพื่ออัปเดตสถานะทีละ Chunk แบบเรียลไทม์ |

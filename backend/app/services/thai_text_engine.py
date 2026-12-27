@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 
 from app.models import PreprocessResult, ProtectedSpan, TextChunk
 
 # Thai combining vowels & tone marks that must NEVER be detached from their base consonant
-_THAI_COMBINING_MARKS = set(
+_THAI_COMBINING_MARKS = frozenset(
     "\u0e31\u0e34\u0e35\u0e36\u0e37\u0e38\u0e39\u0e3a\u0e47\u0e48\u0e49\u0e4a\u0e4b\u0e4c\u0e4d\u0e4e"
 )
 
@@ -59,43 +60,7 @@ _SHIFTED_TONE_LOOKUP = {
 }
 
 _THAI_CHAR_RANGE = r"\u0e00-\u0e7f"
-
-# Common Thai abbreviations mapped to natural spoken Thai
-_THAI_ABBREV_MAP: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"ฯลฯ"), " และอื่นๆ "),
-    (re.compile(r"พ\.ศ\.\s*"), "พุทธศักราช "),
-    (re.compile(r"ค\.ศ\.\s*"), "คริสต์ศักราช "),
-    (re.compile(r"รศ\.ดร\.\s*"), "รองศาสตราจารย์ดอกเตอร์ "),
-    (re.compile(r"ผศ\.ดร\.\s*"), "ผู้ช่วยศาสตราจารย์ดอกเตอร์ "),
-    (re.compile(r"ศ\.ดร\.\s*"), "ศาสตราจารย์ดอกเตอร์ "),
-    (re.compile(r"รศ\.\s*"), "รองศาสตราจารย์ "),
-    (re.compile(r"ผศ\.\s*"), "ผู้ช่วยศาสตราจารย์ "),
-    (re.compile(r"ดร\.\s*"), "ดอกเตอร์ "),
-    (re.compile(r"น\.ศ\."), "นักศึกษา"),
-    (re.compile(r"ต\.ย\."), "ตัวอย่าง"),
-    (re.compile(r"กม\."), "กิโลเมตร"),
-    (re.compile(r"ชม\."), "ชั่วโมง"),
-    (re.compile(r"(?i)\be\.g\.,?\s*"), "เช่น "),
-    (re.compile(r"(?i)\bi\.e\.,?\s*"), "กล่าวคือ "),
-    (re.compile(r"(?i)\betc\."), "และอื่นๆ"),
-    (re.compile(r"(?i)\bvs\.?(?=\s)"), "เทียบกับ"),
-    (re.compile(r"(?i)\bet\s+al\."), "และคณะ"),
-]
-
-_THAI_MONTHS: list[tuple[re.Pattern[str], str]] = [
-    (re.compile(r"ม\.ค\."), "มกราคม"),
-    (re.compile(r"ก\.พ\."), "กุมภาพันธ์"),
-    (re.compile(r"มี\.ค\."), "มีนาคม"),
-    (re.compile(r"เม\.ย\."), "เมษายน"),
-    (re.compile(r"พ\.ค\."), "พฤษภาคม"),
-    (re.compile(r"มิ\.ย\."), "มิถุนายน"),
-    (re.compile(r"ก\.ค\."), "กรกฎาคม"),
-    (re.compile(r"ส\.ค\."), "สิงหาคม"),
-    (re.compile(r"ก\.ย\."), "กันยายน"),
-    (re.compile(r"ต\.ค\."), "ตุลาคม"),
-    (re.compile(r"พ\.ย\."), "พฤศจิกายน"),
-    (re.compile(r"ธ\.ค\."), "ธันวาคม"),
-]
+_ASCII_TERM_RE = re.compile(r"[A-Za-z0-9._+#/-]+")
 
 # Protected span patterns (matched on cleaned text before splitting)
 _PROTECTED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
@@ -111,11 +76,12 @@ _PROTECTED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     (
         "number",
         re.compile(
-            r"[฿$€£]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:%|x|X|ms|s|GB|MB|KB|TB|Hz|kHz|MHz|GHz)?"
+            r"\d[\d,]*(?:\.\d+)?(?:\s*[xX×]\s*\d[\d,]*(?:\.\d+)?)+"
+            r"|[฿$€£]?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?:%|x|X|ms|s|GB|MB|KB|TB|Hz|kHz|MHz|GHz)?"
             r"|[฿$€£]?\d+(?:\.\d+)?(?:\s*[-–—]\s*\d+(?:\.\d+)?)?(?:%|x|X|ms|GB|MB|KB|TB|kHz|MHz|GHz)"
             r"|v\d+(?:\.\d+){1,3}"
             r"|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b"
-            r"|\b\d+(?:\.\d+)?:\d+(?:\.\d+)?\b"
+            r"|\b\d+(?:\.\d+)?:\d+(?:\.\d+)?\b(?:\s*น\.)?"
             r"|±\s*\d+(?:\.\d+)?%?"
         ),
     ),
@@ -130,13 +96,15 @@ _PROTECTED_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
 
 _NUMERIC_CITATION_RE = re.compile(r"\s*\[\s*\d+(?:\s*[,–\-]\s*\d+)*\s*\]")
 _ZERO_WIDTH_RE = re.compile(r"[\u200b\u200c\u200d\ufeff]")
+_SOFT_HYPHEN_LATIN_RE = re.compile(r"(?<=[A-Za-z])\u00ad(?=[A-Za-z])")
 _HYPHEN_LINEBREAK_RE = re.compile(r"([A-Za-z])-\s*\n\s*([A-Za-z])")
 _SPACE_BEFORE_COMBINING_RE = re.compile(r"\s+([\u0e31\u0e34-\u0e3a\u0e47-\u0e4e])")
 _DECOMPOSED_SARA_AM_RE = re.compile(r"\u0e4d\u0e32")
 _TONE_DECOMPOSED_SARA_AM_RE = re.compile(r"(?:\u0e4d([\u0e48-\u0e4b])\u0e32|([\u0e48-\u0e4b])\u0e4d\u0e32)")
-_MARKDOWN_HEADING_RE = re.compile(r"(?m)^\s{0,3}#{1,6}\s+")
-_MARKDOWN_BULLET_RE = re.compile(r"(?m)^\s*[-*•▪●]\s+")
-_MARKDOWN_EMPHASIS_RE = re.compile(r"(\*\*|__|~~|`+)")
+_MARKDOWN_CLEAN_RE = re.compile(r"^\s{0,3}#{1,6}\s+|^\s*[-*•▪●]\s+|\*\*|__|~~|`+", re.MULTILINE)
+_PARA_SPLIT_RE = re.compile(r"\n\s*\n")
+_INLINE_NEWLINE_RE = re.compile(r"\s*\n\s*")
+_MULTI_SPACE_RE = re.compile(r"[ \t]{2,}")
 
 # Preferred Thai clause-boundary cue words for natural breathing pauses
 _THAI_CLAUSE_CUES = (
@@ -156,19 +124,149 @@ _THAI_CLAUSE_CUES = (
     " เพื่อให้",
 )
 
+_Repl = str | Callable[[re.Match[str]], str]
+
+_THAI_MONTHS = (
+    "มกราคม", "กุมภาพันธ์", "มีนาคม", "เมษายน", "พฤษภาคม", "มิถุนายน",
+    "กรกฎาคม", "สิงหาคม", "กันยายน", "ตุลาคม", "พฤศจิกายน", "ธันวาคม",
+)
+
+
+def _read_date(m: re.Match[str]) -> str:
+    """Read d/m/y as a Thai date, or m/d/y when the middle number cannot be a month."""
+    day, month = int(m.group(1)), int(m.group(2))
+    if month > 12:
+        day, month = month, day
+    if not (1 <= day <= 31 and 1 <= month <= 12):
+        return m.group(0)
+    return f"{day} {_THAI_MONTHS[month - 1]} {m.group(3)}"
+
+
+def _read_clock(m: re.Match[str]) -> str:
+    """Read h:mm as a time only with evidence for one; "1:10" and 16:10 screens stay ratios."""
+    cue, hour, minute, suffix = m.groups()
+    looks_like_time = minute.startswith("0") or (len(hour) == 2 and (hour, minute) != ("16", "10"))
+    if not (cue or suffix or looks_like_time):
+        return m.group(0)
+    minutes = f" {int(minute)} นาที" if int(minute) else ""
+    return f"{cue or ''}{int(hour)} นาฬิกา{minutes}"
+
+
+# Pre-compiled Thai TTS normalization pipeline (order-sensitive)
+_TTS_NORMALIZE_RULES: tuple[tuple[re.Pattern[str], _Repl], ...] = (
+    (re.compile(r"https?://[^\s)]+|www\.[^\s)]+"), "ลิงก์เว็บไซต์"),
+    (
+        re.compile(r"\b[vV](\d+(?:\.\d+){1,3})\b"),
+        lambda m: "เวอร์ชัน " + " จุด ".join(m.group(1).split(".")),
+    ),
+    (re.compile(r"\bO\(([^)]{1,30})\)"), r"บิ๊กโอของ \1"),
+    # Math & logical operators
+    (re.compile(r"\s*(?:->|→|=>)\s*"), " นำไปสู่ "),
+    (re.compile(r"\s*(?:>=|≥)\s*"), " มากกว่าหรือเท่ากับ "),
+    (re.compile(r"\s*(?:<=|≤)\s*"), " น้อยกว่าหรือเท่ากับ "),
+    (re.compile(r"\s*(?:!=|≠)\s*"), " ไม่เท่ากับ "),
+    (re.compile(r"\s*≈\s*"), " ประมาณ "),
+    (re.compile(r"(?<=[\s(])~\s*(?=\d)"), "ประมาณ "),
+    (re.compile(r"±\s*"), " บวกลบ "),
+    (re.compile(r"(?<=\w)\s*=\s*(?=\S)"), " เท่ากับ "),
+    (re.compile(r"\s*&\s*"), " และ "),
+    # Ranges, currencies, multipliers, percentages, technical units
+    (re.compile(r"(\d+(?:\.\d+)?)\s*%?\s*[-–—]\s*(\d+(?:\.\d+)?)\s*%"), r"\1 ถึง \2 เปอร์เซ็นต์"),
+    (re.compile(r"(?<!\d[-/])(\d+(?:\.\d+)?)\s*[–—]\s*(\d+(?:\.\d+)?)"), r"\1 ถึง \2"),
+    (
+        re.compile(r"฿\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)"),
+        lambda m: f"{m.group(1).replace(',', '')} บาท",
+    ),
+    (
+        re.compile(r"\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)"),
+        lambda m: f"{m.group(1).replace(',', '')} ดอลลาร์",
+    ),
+    # "3 x 4" and "224x224" multiply; "5.3x 10 ครั้ง" is a multiplier and "0x10" is hex
+    (re.compile(r"(?<=\d)(?:\s+[xX×]\s*|×\s*|(?<!\b0)[xX])(?=\d)"), " คูณ "),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*[xX](?=\s|$|[.,)\u0e00-\u0e7f])"), r"\1 เท่า"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*%"), r"\1 เปอร์เซ็นต์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*ms\b"), r"\1 มิลลิวินาที"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*GB\b"), r"\1 กิกะไบต์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*MB\b"), r"\1 เมกะไบต์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*KB\b"), r"\1 กิโลไบต์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*TB\b"), r"\1 เทราไบต์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*GHz\b"), r"\1 กิกะเฮิรตซ์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*MHz\b"), r"\1 เมกะเฮิรตซ์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*kHz\b"), r"\1 กิโลเฮิรตซ์"),
+    (re.compile(r"(\d+(?:\.\d+)?)\s*Hz\b"), r"\1 เฮิรตซ์"),
+    (re.compile(r"((?:อัตราส่วน|สัดส่วน)\D{0,20}\d{1,3}):(\d{1,3})\b(?!:)"), r"\1 ต่อ \2"),
+    (
+        re.compile(r"(เวลา\s*)?(?<![\d:.])([01]?\d|2[0-3]):([0-5]\d)(?![\d:]|\s*นาที)(\s*น\.)?"),
+        _read_clock,
+    ),
+    (re.compile(r"(?<!:)\b(\d{1,3}):(\d{1,3})\b(?!:)"), r"\1 ต่อ \2"),
+    (re.compile(r"(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4}|\d{2})(?![\d/])"), _read_date),
+    (re.compile(r"(?<!/)\b([1-9]\d?)/([1-9]\d?)\b(?!/)"), r"\1 ต่อ \2"),
+    (re.compile(r"(?<=\d),(?=\d{3}\b)"), ""),
+    # Thai & academic abbreviations
+    (re.compile(r"ฯลฯ"), " และอื่นๆ "),
+    (re.compile(r"พ\.ศ\.\s*"), "พุทธศักราช "),
+    (re.compile(r"ค\.ศ\.\s*"), "คริสต์ศักราช "),
+    (re.compile(r"รศ\.ดร\.\s*"), "รองศาสตราจารย์ดอกเตอร์ "),
+    (re.compile(r"ผศ\.ดร\.\s*"), "ผู้ช่วยศาสตราจารย์ดอกเตอร์ "),
+    (re.compile(r"ศ\.ดร\.\s*"), "ศาสตราจารย์ดอกเตอร์ "),
+    (re.compile(r"รศ\.\s*"), "รองศาสตราจารย์ "),
+    (re.compile(r"ผศ\.\s*"), "ผู้ช่วยศาสตราจารย์ "),
+    (re.compile(r"ดร\.\s*"), "ดอกเตอร์ "),
+    (re.compile(r"น\.ศ\."), "นักศึกษา"),
+    (re.compile(r"ต\.ย\."), "ตัวอย่าง"),
+    (re.compile(r"กม\."), "กิโลเมตร"),
+    (re.compile(r"ชม\."), "ชั่วโมง"),
+    # Rates: a counted amount or a plain unit "per" something; "วัน/เดือน/ปี" is still a list
+    (re.compile(rf"(?<=[{_THAI_CHAR_RANGE}A-Za-z])/s\b"), " ต่อ วินาที"),
+    (re.compile(r"(?<=\bkm)/h\b"), " ต่อ ชั่วโมง"),
+    (
+        re.compile(
+            rf"(\d\s*[{_THAI_CHAR_RANGE}]+|เมตร|บาท|ครั้ง|ไบต์)/"
+            r"(วินาที|นาที|ชั่วโมง|วัน|สัปดาห์|เดือน|ปี|คน|ครั้ง)(?!/|ที่)"
+        ),
+        r"\1 ต่อ \2",
+    ),
+    (re.compile(r"(?i)\be\.g\.,?\s*"), "เช่น "),
+    (re.compile(r"(?i)\bi\.e\.,?\s*"), "กล่าวคือ "),
+    (re.compile(r"(?i)\betc\."), "และอื่นๆ"),
+    (re.compile(r"(?i)\bvs\.?(?=\s)"), "เทียบกับ"),
+    (re.compile(r"(?i)\bet\s+al\."), "และคณะ"),
+    # Thai abbreviated months
+    (re.compile(r"ม\.ค\."), "มกราคม"),
+    (re.compile(r"ก\.พ\."), "กุมภาพันธ์"),
+    (re.compile(r"มี\.ค\."), "มีนาคม"),
+    (re.compile(r"เม\.ย\."), "เมษายน"),
+    (re.compile(r"พ\.ค\."), "พฤษภาคม"),
+    (re.compile(r"มิ\.ย\."), "มิถุนายน"),
+    (re.compile(r"ก\.ค\."), "กรกฎาคม"),
+    (re.compile(r"ส\.ค\."), "สิงหาคม"),
+    (re.compile(r"ก\.ย\."), "กันยายน"),
+    (re.compile(r"ต\.ค\."), "ตุลาคม"),
+    (re.compile(r"พ\.ย\."), "พฤศจิกายน"),
+    (re.compile(r"ธ\.ค\."), "ธันวาคม"),
+    # Brackets, word slashes, Thai <-> ASCII spacing, and whitespace cleanup
+    (re.compile(r"\(\s*([^()]+?)\s*\)"), r", \1, "),
+    (re.compile(r"\[\s*([^\[\]]+?)\s*\]"), r", \1, "),
+    (re.compile(rf"(?<=[{_THAI_CHAR_RANGE}A-Za-z0-9])/(?=[{_THAI_CHAR_RANGE}A-Za-z0-9])"), " หรือ "),
+    (re.compile(rf"([{_THAI_CHAR_RANGE}])([A-Za-z0-9])"), r"\1 \2"),
+    (re.compile(rf"([A-Za-z0-9])([{_THAI_CHAR_RANGE}])"), r"\1 \2"),
+    (re.compile(r"\s*,\s*,+\s*"), ", "),
+    (re.compile(r"\s+([,.;:!?])"), r"\1"),
+    (_MULTI_SPACE_RE, " "),
+    (re.compile(r"\n{3,}"), "\n\n"),
+)
+
 
 def clean_document_text(text: str, *, strip_citations: bool = True) -> str:
     """Clean PDF extraction artifacts, ligatures, broken hyphens, and markdown syntax."""
     if not text:
         return ""
 
-    # Normalize compatibility ligatures (fi, fl, fullwidth chars) while preserving Thai composition
     cleaned = unicodedata.normalize("NFC", text)
     cleaned = cleaned.replace("\r\n", "\n").replace("\r", "\n")
     cleaned = cleaned.replace("ﬁ", "fi").replace("ﬂ", "fl").replace("\u00a0", " ")
-    # Soft hyphens from PDF extractors: preserve hyphen between Latin words, strip otherwise
-    cleaned = re.sub(r"(?<=[A-Za-z])\u00ad(?=[A-Za-z])", "-", cleaned)
-    cleaned = cleaned.replace("\u00ad", "")
+    cleaned = _SOFT_HYPHEN_LATIN_RE.sub("-", cleaned).replace("\u00ad", "")
     cleaned = _ZERO_WIDTH_RE.sub("", cleaned)
 
     # Repair Thai PDF PUA / shifted tone-mark glyphs from Windows/Word/LaTeX fonts
@@ -176,32 +274,20 @@ def clean_document_text(text: str, *, strip_citations: bool = True) -> str:
     cleaned = _SHIFTED_THAI_TONE_RE.sub(lambda m: _SHIFTED_TONE_LOOKUP[m.group(1)], cleaned)
 
     # Fix decomposed Thai sara-am (nikhahit + optional tone + sara-aa) and stray spaces before combining marks
-    cleaned = _TONE_DECOMPOSED_SARA_AM_RE.sub(
-        lambda m: f"{m.group(1) or m.group(2)}\u0e33", cleaned
-    )
+    cleaned = _TONE_DECOMPOSED_SARA_AM_RE.sub(lambda m: f"{m.group(1) or m.group(2)}\u0e33", cleaned)
     cleaned = _DECOMPOSED_SARA_AM_RE.sub("\u0e33", cleaned)
     cleaned = _SPACE_BEFORE_COMBINING_RE.sub(r"\1", cleaned)
-
-    # Rejoin English words split across PDF line breaks by hyphens
     cleaned = _HYPHEN_LINEBREAK_RE.sub(r"\1\2", cleaned)
-
-    # Strip markdown decorators so TTS won't pronounce symbols
-    cleaned = _MARKDOWN_HEADING_RE.sub("", cleaned)
-    cleaned = _MARKDOWN_BULLET_RE.sub("", cleaned)
-    cleaned = _MARKDOWN_EMPHASIS_RE.sub("", cleaned)
+    cleaned = _MARKDOWN_CLEAN_RE.sub("", cleaned)
 
     if strip_citations:
         cleaned = _NUMERIC_CITATION_RE.sub("", cleaned)
 
-    # Collapse excessive blank lines & inline whitespace while preserving paragraph structure
-    paragraphs = re.split(r"\n\s*\n", cleaned)
-    normalized_paragraphs: list[str] = []
-    for para in paragraphs:
-        joined = re.sub(r"\s*\n\s*", " ", para)
-        joined = re.sub(r"[ \t]{2,}", " ", joined).strip()
+    normalized_paragraphs = []
+    for para in _PARA_SPLIT_RE.split(cleaned):
+        joined = _MULTI_SPACE_RE.sub(" ", _INLINE_NEWLINE_RE.sub(" ", para)).strip()
         if joined:
             normalized_paragraphs.append(joined)
-
     return "\n\n".join(normalized_paragraphs)
 
 
@@ -218,15 +304,9 @@ def _find_balanced_brackets(text: str, max_span_len: int = 110) -> list[Protecte
         elif ch in closing:
             if stack and stack[-1][0] == closing[ch]:
                 _, start = stack.pop()
-                # Keep outermost balanced bracket group if reasonably sized
                 if not stack and 2 <= (idx - start + 1) <= max_span_len:
                     spans.append(
-                        ProtectedSpan(
-                            kind="bracket",
-                            text=text[start : idx + 1],
-                            start=start,
-                            end=idx + 1,
-                        )
+                        ProtectedSpan(kind="bracket", text=text[start : idx + 1], start=start, end=idx + 1)
                     )
             else:
                 stack.clear()
@@ -236,7 +316,6 @@ def _find_balanced_brackets(text: str, max_span_len: int = 110) -> list[Protecte
 def find_protected_spans(text: str, max_bracket_len: int = 110) -> list[ProtectedSpan]:
     """Identify spans (brackets, formulas, numbers, URLs, tech terms) that must not be split."""
     candidates: list[ProtectedSpan] = _find_balanced_brackets(text, max_span_len=max_bracket_len)
-
     for kind, pattern in _PROTECTED_PATTERNS:
         for match in pattern.finditer(text):
             candidates.append(
@@ -248,9 +327,7 @@ def find_protected_spans(text: str, max_bracket_len: int = 110) -> list[Protecte
                 )
             )
 
-    # Sort by start asc, then longer span first so outer brackets/formulas win overlaps
     candidates.sort(key=lambda s: (s.start, -(s.end - s.start)))
-
     merged: list[ProtectedSpan] = []
     for span in candidates:
         if not merged or span.start >= merged[-1].end:
@@ -258,124 +335,56 @@ def find_protected_spans(text: str, max_bracket_len: int = 110) -> list[Protecte
     return merged
 
 
-def normalize_for_thai_tts(text: str) -> str:
+def apply_custom_pronunciations(
+    text: str,
+    custom_pronunciations: dict[str, str] | None = None,
+) -> str:
+    """Apply user-defined pronunciation dictionary (longest-term-first, combining-mark safe)."""
+    if not text or not custom_pronunciations:
+        return text
+
+    out = text
+    pairs = sorted(
+        ((k.strip(), v.strip()) for k, v in custom_pronunciations.items() if k.strip() and v.strip()),
+        key=lambda item: len(item[0]),
+        reverse=True,
+    )
+    for term, reading in pairs:
+        if _ASCII_TERM_RE.fullmatch(term):
+            literal = reading.replace("\\", r"\\")
+            out = re.sub(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", literal, out, flags=re.IGNORECASE)
+        else:
+            out = out.replace(term, reading)
+    return out
+
+
+def normalize_for_thai_tts(
+    text: str,
+    *,
+    custom_pronunciations: dict[str, str] | None = None,
+) -> str:
     """Transform mixed Thai/English technical text into smooth, TTS-ready Thai reading form."""
     if not text:
         return ""
 
-    out = text
-
-    # URLs -> short spoken label instead of spelling out every slash
-    out = re.sub(r"https?://[^\s)]+|www\.[^\s)]+", "ลิงก์เว็บไซต์", out)
-
-    # Version numbers: v2.1.0 -> เวอร์ชัน 2 จุด 1 จุด 0
-    def _version_repl(m: re.Match[str]) -> str:
-        parts = m.group(1).split(".")
-        return "เวอร์ชัน " + " จุด ".join(parts)
-
-    out = re.sub(r"\b[vV](\d+(?:\.\d+){1,3})\b", _version_repl, out)
-
-    # Big-O complexity: O(n log n) -> บิ๊กโอของ n log n
-    out = re.sub(r"\bO\(([^)]{1,30})\)", r"บิ๊กโอของ \1", out)
-
-    # Mathematical & logical operators
-    out = re.sub(r"\s*(?:->|→|=>)\s*", " นำไปสู่ ", out)
-    out = re.sub(r"\s*(?:>=|≥)\s*", " มากกว่าหรือเท่ากับ ", out)
-    out = re.sub(r"\s*(?:<=|≤)\s*", " น้อยกว่าหรือเท่ากับ ", out)
-    out = re.sub(r"\s*(?:!=|≠)\s*", " ไม่เท่ากับ ", out)
-    out = re.sub(r"\s*≈\s*", " ประมาณ ", out)
-    out = re.sub(r"(?<=[\s(])~\s*(?=\d)", "ประมาณ ", out)
-    out = re.sub(r"±\s*", " บวกลบ ", out)
-    out = re.sub(r"(?<=\w)\s*=\s*(?=\S)", " เท่ากับ ", out)
-    out = re.sub(r"\s*&\s*", " และ ", out)
-
-    # Numeric ranges with units: 40%–70% or 40-70% -> 40 ถึง 70 เปอร์เซ็นต์
-    out = re.sub(
-        r"(\d+(?:\.\d+)?)\s*%?\s*[-–—]\s*(\d+(?:\.\d+)?)\s*%",
-        r"\1 ถึง \2 เปอร์เซ็นต์",
-        out,
-    )
-    # Plain numeric ranges: 12-180 or 2027-2029 (avoid dates with 3 parts)
-    out = re.sub(r"(?<!\d[-/])(\d+(?:\.\d+)?)\s*[–—]\s*(\d+(?:\.\d+)?)", r"\1 ถึง \2", out)
-
-    # Currencies: ฿1,500 -> 1500 บาท, $49.99 -> 49.99 ดอลลาร์
-    out = re.sub(
-        r"฿\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)",
-        lambda m: f"{m.group(1).replace(',', '')} บาท",
-        out,
-    )
-    out = re.sub(
-        r"\$\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?)",
-        lambda m: f"{m.group(1).replace(',', '')} ดอลลาร์",
-        out,
-    )
-
-    # Multipliers: 5.3x or 27.32X -> 5.3 เท่า
-    out = re.sub(r"(\d+(?:\.\d+)?)\s*[xX](?=\s|$|[.,)\u0e00-\u0e7f])", r"\1 เท่า", out)
-
-    # Percentages: 98.5% -> 98.5 เปอร์เซ็นต์
-    out = re.sub(r"(\d+(?:\.\d+)?)\s*%", r"\1 เปอร์เซ็นต์", out)
-
-    # Technical units attached to numbers
-    unit_patterns = [
-        (r"(\d+(?:\.\d+)?)\s*ms\b", r"\1 มิลลิวินาที"),
-        (r"(\d+(?:\.\d+)?)\s*GB\b", r"\1 กิกะไบต์"),
-        (r"(\d+(?:\.\d+)?)\s*MB\b", r"\1 เมกะไบต์"),
-        (r"(\d+(?:\.\d+)?)\s*KB\b", r"\1 กิโลไบต์"),
-        (r"(\d+(?:\.\d+)?)\s*TB\b", r"\1 เทราไบต์"),
-        (r"(\d+(?:\.\d+)?)\s*GHz\b", r"\1 กิกะเฮิรตซ์"),
-        (r"(\d+(?:\.\d+)?)\s*MHz\b", r"\1 เมกะเฮิรตซ์"),
-        (r"(\d+(?:\.\d+)?)\s*kHz\b", r"\1 กิโลเฮิรตซ์"),
-        (r"(\d+(?:\.\d+)?)\s*Hz\b", r"\1 เฮิรตซ์"),
-    ]
-    for pat, repl in unit_patterns:
-        out = re.sub(pat, repl, out)
-
-    # Ratios like 16:9 -> 16 ต่อ 9 (avoid timestamps like 08:30:00)
-    out = re.sub(r"(?<!:)\b(\d{1,3}):(\d{1,3})\b(?!:)", r"\1 ต่อ \2", out)
-
-    # Fractions like 3/4 -> 3 ใน 4 (only small denominators, avoid dates like 24/12/2026)
-    out = re.sub(r"(?<!/)\b([1-9]\d?)/([1-9]\d?)\b(?!/)", r"\1 ต่อ \2", out)
-
-    # Remove thousands commas inside numbers so TTS reads them continuously
-    out = re.sub(r"(?<=\d),(?=\d{3}\b)", "", out)
-
-    # Thai abbreviations & month names
-    for pattern, replacement in _THAI_ABBREV_MAP:
-        out = pattern.sub(replacement, out)
-    for pattern, replacement in _THAI_MONTHS:
-        out = pattern.sub(replacement, out)
-
-    # Convert parenthetical brackets into soft comma pauses so speech flows naturally
-    out = re.sub(r"\(\s*([^()]+?)\s*\)", r", \1, ", out)
-    out = re.sub(r"\[\s*([^\[\]]+?)\s*\]", r", \1, ", out)
-
-    # Replace slash between words (e.g., ไทย/อังกฤษ, GPU/CPU) with spoken "หรือ" / pause
-    out = re.sub(rf"([{_THAI_CHAR_RANGE}A-Za-z0-9]+)/([{_THAI_CHAR_RANGE}A-Za-z0-9]+)", r"\1 หรือ \2", out)
-
-    # Insert clean space at Thai <-> ASCII Latin/Number boundaries for smoother bilingual TTS
-    out = re.sub(rf"([{_THAI_CHAR_RANGE}])([A-Za-z0-9])", r"\1 \2", out)
-    out = re.sub(rf"([A-Za-z0-9])([{_THAI_CHAR_RANGE}])", r"\1 \2", out)
-
-    # Clean duplicate punctuation & extra spaces
-    out = re.sub(r"\s*,\s*,+\s*", ", ", out)
-    out = re.sub(r"\s+([,.;:!?])", r"\1", out)
-    out = re.sub(r"[ \t]{2,}", " ", out)
-    out = re.sub(r"\n{3,}", "\n\n", out)
-
+    out = apply_custom_pronunciations(text, custom_pronunciations)
+    for pattern, repl in _TTS_NORMALIZE_RULES:
+        out = pattern.sub(repl, out)
     return out.strip()
 
 
 def _is_inside_span(pos: int, spans: list[ProtectedSpan]) -> ProtectedSpan | None:
     for span in spans:
-        if span.start < pos < span.end:
+        if span.start >= pos:
+            break
+        if pos < span.end:
             return span
     return None
 
 
 def _adjust_for_combining_mark(text: str, pos: int) -> int:
     """Never split immediately before a Thai combining vowel or tone mark."""
-    while pos > 0 and pos < len(text) and text[pos] in _THAI_COMBINING_MARKS:
+    while 0 < pos < len(text) and text[pos] in _THAI_COMBINING_MARKS:
         pos -= 1
     return pos
 
@@ -388,21 +397,18 @@ def _choose_split_point(segment: str, max_chars: int, spans: list[ProtectedSpan]
     min_chunk = max(30, int(max_chars * 0.45))
 
     def _is_safe(idx: int) -> bool:
-        if idx <= 0 or idx >= len(segment):
-            return False
-        if _is_inside_span(idx, spans) is not None:
-            return False
-        if segment[idx] in _THAI_COMBINING_MARKS:
-            return False
-        return True
+        return (
+            0 < idx < len(segment)
+            and _is_inside_span(idx, spans) is None
+            and segment[idx] not in _THAI_COMBINING_MARKS
+        )
 
-    # Priority 1: Sentence terminator (. ? ! followed by space or Thai)
+    # Priority 1: Sentence terminator
     for idx in range(max_chars, min_chunk - 1, -1):
-        if segment[idx - 1] in ".?!" and (idx == len(segment) or segment[idx] == " "):
-            if _is_safe(idx):
-                return idx
+        if segment[idx - 1] in ".?!" and (idx == len(segment) or segment[idx] == " ") and _is_safe(idx):
+            return idx
 
-    # Priority 2: Thai clause cues (" แต่", " และ", " โดย", ...)
+    # Priority 2: Thai clause cues
     best_cue = -1
     for cue in _THAI_CLAUSE_CUES:
         pos = segment.rfind(cue, min_chunk, max_chars)
@@ -411,17 +417,13 @@ def _choose_split_point(segment: str, max_chars: int, spans: list[ProtectedSpan]
     if best_cue >= min_chunk:
         return best_cue
 
-    # Priority 3: Comma / semicolon / colon / whitespace outside protected spans
-    for idx in range(max_chars, min_chunk - 1, -1):
-        if segment[idx - 1] in ",;:" and _is_safe(idx):
-            return idx
+    # Priority 3: Punctuation or whitespace outside protected spans
+    for chars in (",;:", " "):
+        for idx in range(max_chars, min_chunk - 1, -1):
+            if segment[idx - 1] in chars and _is_safe(idx):
+                return idx
 
-    for idx in range(max_chars, min_chunk - 1, -1):
-        if segment[idx - 1] == " " and _is_safe(idx):
-            return idx
-
-    # Priority 4: If max_chars lands inside a protected span, split BEFORE the span if viable,
-    # or right AFTER the span if the span starts very early (so we never slice a number/bracket!)
+    # Priority 4: Split immediately before/after a blocking protected span
     blocking = _is_inside_span(max_chars, spans)
     if blocking is not None:
         if blocking.start >= 20:
@@ -429,12 +431,10 @@ def _choose_split_point(segment: str, max_chars: int, spans: list[ProtectedSpan]
         if blocking.end <= int(max_chars * 1.45):
             return _adjust_for_combining_mark(segment, blocking.end)
 
-    # Priority 5: Look slightly earlier for any whitespace
+    # Priority 5: Earlier whitespace, then hard cut avoiding combining marks
     for idx in range(min_chunk - 1, 15, -1):
         if segment[idx - 1] == " " and _is_safe(idx):
             return idx
-
-    # Final fallback: hard cut avoiding combining marks
     return max(1, _adjust_for_combining_mark(segment, max_chars))
 
 
@@ -443,32 +443,58 @@ def chunk_text_smart(
     *,
     max_chunk_chars: int = 180,
     strip_citations: bool = True,
+    custom_pronunciations: dict[str, str] | None = None,
 ) -> PreprocessResult:
-    """Run full clean -> protected-span detection -> smart chunking -> Thai TTS normalization."""
+    """Run full clean -> single-pass protected-span detection -> smart chunking -> Thai TTS normalization."""
     cleaned = clean_document_text(text, strip_citations=strip_citations)
     paragraphs = [p.strip() for p in cleaned.split("\n\n") if p.strip()]
+    max_bracket_len = max(60, max_chunk_chars - 20)
 
     chunks: list[TextChunk] = []
     total_protected = 0
 
     for para in paragraphs:
-        remaining = para
-        while remaining:
-            spans = find_protected_spans(remaining, max_bracket_len=max(60, max_chunk_chars - 20))
-            if len(remaining) <= max_chunk_chars:
-                piece = remaining.strip()
-                piece_spans = [s.text for s in spans]
-                remaining = ""
+        # Scan protected spans once per paragraph (O(k)) instead of rescanning every slice (O(k^2))
+        para_spans = find_protected_spans(para, max_bracket_len=max_bracket_len)
+        n = len(para)
+        offset = 0
+        span_cursor = 0
+
+        while offset < n:
+            while span_cursor < len(para_spans) and para_spans[span_cursor].end <= offset:
+                span_cursor += 1
+
+            remaining_len = n - offset
+            if remaining_len <= max_chunk_chars:
+                end = n
+                piece_spans = [s.text for s in para_spans[span_cursor:]]
             else:
-                split_at = _choose_split_point(remaining, max_chunk_chars, spans)
-                piece = remaining[:split_at].strip()
-                piece_spans = [s.text for s in spans if s.end <= split_at]
-                remaining = remaining[split_at:].strip()
+                window_limit = offset + int(max_chunk_chars * 1.5)
+                rel_spans: list[ProtectedSpan] = []
+                for s in para_spans[span_cursor:]:
+                    if s.start >= window_limit:
+                        break
+                    rel_spans.append(
+                        ProtectedSpan(
+                            kind=s.kind,
+                            text=s.text,
+                            start=max(0, s.start - offset),
+                            end=s.end - offset,
+                        )
+                    )
+                split_at = _choose_split_point(para[offset:], max_chunk_chars, rel_spans)
+                end = offset + split_at
+                piece_spans = [s.text for s in para_spans[span_cursor:] if s.end <= end]
+
+            piece = para[offset:end].strip()
+            offset = end
+            while offset < n and para[offset].isspace():
+                offset += 1
 
             if not piece:
                 continue
 
-            norm_piece = normalize_for_thai_tts(piece)
+            norm_piece = normalize_for_thai_tts(piece, custom_pronunciations=custom_pronunciations)
             total_protected += len(piece_spans)
             chunks.append(
                 TextChunk(
