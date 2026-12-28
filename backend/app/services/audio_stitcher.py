@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.models import ScriptTurn
+from app.services.commands import run_command
 
 _WAV_SAMPLE_RATE = 24000
 _CHUNK_TRANSCODE_CONCURRENCY = 4
@@ -30,15 +31,10 @@ def check_ffmpeg_available() -> bool:
 
 
 async def _run_cmd(cmd: list[str], label: str) -> bytes:
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, stderr = await proc.communicate()
-    if proc.returncode != 0:
+    code, stdout, stderr = await run_command(*cmd)
+    if code != 0:
         err_msg = stderr.decode(errors="ignore")[-600:]
-        raise RuntimeError(f"{label} failed (code {proc.returncode}): {err_msg}")
+        raise RuntimeError(f"{label} failed (code {code}): {err_msg}")
     return stdout
 
 
