@@ -80,8 +80,7 @@ Worker ทั้งสองส่ง progress กลับไปที่ API �
 ```powershell
 # 1. ติดตั้ง Backend
 cd backend
-uv venv .venv --python 3.11
-uv pip install --python .venv\Scripts\python.exe -e ".[dev]"
+uv sync --locked --extra dev --python 3.11
 
 # 2. ติดตั้ง Frontend
 cd ..\frontend

@@ -41,7 +41,7 @@ jobs:
           python-version: "3.11"
 
       - name: Install backend dependencies
-        run: uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev]"
+        run: uv sync --locked --extra dev
 
       - name: Lint with Ruff
         run: .venv/bin/ruff check app tests
