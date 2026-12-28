@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AudioWaveform,
+  ExternalLink,
   Headphones,
   Library,
   Plus,
@@ -618,6 +619,19 @@ function StudioAppShell() {
             </div>
           )}
         </main>
+
+        {/* AGPL-3.0 section 13: whoever uses the app over a network must be offered its source */}
+        <footer className="px-4 pb-4 text-center text-xs text-[var(--ink-muted)]">
+          <a
+            href="https://github.com/dechatorn-L/thai-paper-podcast"
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex min-h-[44px] items-center gap-1 px-2 hover:text-[var(--ink-primary)] hover:underline"
+          >
+            {tr("ซอร์สโค้ดของเว็บนี้ (AGPL-3.0)", "Source code for this site (AGPL-3.0)")}
+            <ExternalLink className="h-3 w-3" aria-hidden="true" />
+          </a>
+        </footer>
       </div>
     </div>
   );
