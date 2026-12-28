@@ -226,7 +226,7 @@ async def _generate_via_gemini(
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.65, "responseMimeType": "application/json"},
+        "generationConfig": {"responseMimeType": "application/json"},
     }
     async with httpx.AsyncClient(timeout=60.0) as client:
         # Header, not ?key=: httpx logs full URLs and puts them in its error messages.
@@ -256,14 +256,14 @@ async def _generate_via_openai_compatible(
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     payload = {
         "model": model,
-        "temperature": 0.65,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": "You output strict JSON podcast scripts in natural Thai."},
             {"role": "user", "content": prompt},
         ],
     }
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    # Not 60 s: a model that reasons first sends nothing until the whole script is written.
+    async with httpx.AsyncClient(timeout=180.0) as client:
         resp = await client.post(endpoint, headers=headers, json=payload)
         resp.raise_for_status()
         body = resp.json()

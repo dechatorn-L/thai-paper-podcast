@@ -3,16 +3,16 @@ FROM python:3.11-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    UV_COMPILE_BYTECODE=1
+    UV_COMPILE_BYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv
 
 RUN pip install --no-cache-dir uv
 
 WORKDIR /build
-COPY pyproject.toml ./
+COPY pyproject.toml uv.lock ./
 COPY app ./app
 
-RUN uv venv /opt/venv && \
-    uv pip install --python /opt/venv/bin/python --no-cache .
+RUN uv sync --locked --no-editable --no-cache
 
 FROM python:3.11-slim AS runtime
 

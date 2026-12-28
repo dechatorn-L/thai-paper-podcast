@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 import { LibraryPanel } from "./components/LibraryPanel";
@@ -316,6 +316,18 @@ describe("App Studio UI", () => {
     const thButtons = screen.getAllByRole("button", { name: /^th$/i });
     fireEvent.click(thButtons[0]);
     expect(await screen.findByText(/พจนานุกรมคำอ่านเฉพาะทาง/i)).toBeInTheDocument();
+  });
+
+  it("offers the source code on every tab, as the AGPL asks", () => {
+    render(<App />);
+    const main = within(screen.getByRole("navigation", { name: "เมนูหลัก" }));
+    for (const tab of main.getAllByRole("button")) {
+      fireEvent.click(tab);
+      expect(screen.getByRole("link", { name: /ซอร์สโค้ด.*AGPL-3\.0/ })).toHaveAttribute(
+        "href",
+        "https://github.com/dechatorn-L/thai-paper-podcast",
+      );
+    }
   });
 
   describe("episodes", () => {

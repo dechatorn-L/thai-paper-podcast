@@ -24,6 +24,9 @@ data/
 *.wav
 !samples/**
 
+# Audit findings stay out of this public repo until they are fixed (docs/audit-workflow.md)
+/audit/
+
 # Env & IDE
 .env
 .env.local

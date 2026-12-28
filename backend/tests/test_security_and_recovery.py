@@ -107,6 +107,23 @@ async def test_key_quoted_in_an_http_error_is_not_logged(
     assert "user-secret" not in caplog.text
 
 
+@pytest.mark.parametrize("provider", [LLMProvider.GEMINI, LLMProvider.OPENAI_COMPATIBLE])
+async def test_llm_requests_leave_out_sampling_settings(
+    tmp_path, sent_requests: list[httpx.Request], provider: LLMProvider
+) -> None:
+    # Models that reason before answering can reject these with HTTP 400, which looks like a silent fallback.
+    settings = Settings(data_dir=tmp_path)
+    cfg = GenerationConfig(llm_provider=provider, llm_api_key="k")
+
+    await generate_podcast_script(SAMPLE_DOCUMENTS[0].text, cfg, "Paper", settings)
+    await ocr_pdf_pages_async(_make_pdf([""]), [0], cfg, settings)
+
+    assert len(sent_requests) == 2
+    for request in sent_requests:
+        body = json.loads(request.content)
+        assert not {"temperature", "top_p", "top_k"} & (body.keys() | body.get("generationConfig", {}).keys())
+
+
 async def test_server_openai_key_never_reaches_client_chosen_host(
     tmp_path, sent_requests: list[httpx.Request]
 ) -> None:

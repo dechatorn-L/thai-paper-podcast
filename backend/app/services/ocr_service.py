@@ -14,6 +14,7 @@ import pymupdf
 from app.config import Settings
 from app.metrics import OCR_PAGES_PROCESSED
 from app.models import GenerationConfig, LLMProvider
+from app.services.commands import run_command
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,6 @@ async def _ocr_page_gemini_vision(
                 ]
             }
         ],
-        "generationConfig": {"temperature": 0.0},
     }
     # Header, not ?key=: httpx logs full URLs and puts them in its error messages.
     resp = await client.post(url, headers={"x-goog-api-key": api_key}, json=payload)
@@ -80,7 +80,6 @@ async def _ocr_page_openai_vision(
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     payload = {
         "model": model,
-        "temperature": 0.0,
         "messages": [
             {
                 "role": "user",
@@ -100,14 +99,8 @@ async def _ocr_page_tesseract(png_bytes: bytes) -> str:
     tesseract = shutil.which("tesseract")
     if not tesseract:
         return ""
-    proc = await asyncio.create_subprocess_exec(
-        tesseract, "stdin", "stdout", "-l", "tha+eng",
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    stdout, _ = await proc.communicate(input=png_bytes)
-    return stdout.decode("utf-8", errors="ignore").strip() if proc.returncode == 0 else ""
+    code, stdout, _ = await run_command(tesseract, "stdin", "stdout", "-l", "tha+eng", stdin=png_bytes)
+    return stdout.decode("utf-8", errors="ignore").strip() if code == 0 else ""
 
 
 def resolve_ocr_provider(config: GenerationConfig, settings: Settings) -> tuple[str, dict[str, str]]:

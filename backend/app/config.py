@@ -51,10 +51,10 @@ class Settings(BaseSettings):
     # LLM settings
     llm_provider: Literal["local_extractive", "gemini", "openai_compatible"] = "local_extractive"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     openai_api_key: str = ""
     openai_base_url: str = "https://api.openai.com/v1"
-    openai_model: str = "gpt-4o-mini"
+    openai_model: str = "gpt-6-luna"
     # Where users may point their own key in production, as scheme://host[:port]. Other envs allow any host.
     llm_allowed_origins: str = "https://api.openai.com,https://api.groq.com,https://openrouter.ai"
 

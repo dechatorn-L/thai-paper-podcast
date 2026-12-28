@@ -19,6 +19,8 @@ timestamps, Thai TTS text normalization, and production DevOps observability.
 - `backend/app/queue.py` & `backend/app/worker.py` — Dual-mode queue (`local` in-process `asyncio.Queue` for dev, both stages in one process; `redis` ARQ pool + worker containers for Docker/production). `TextWorkerSettings` reads `podthai:text` and passes only the job ID on to `podthai:audio`, which `AudioWorkerSettings` reads; edited scripts go straight to `podthai:audio`; `WorkerSettings` serves both queues in one process. A failed audio stage raises ARQ's `Retry` (`MAX_TRIES`), and the job is not marked failed before the last try. Each worker serves its own `/metrics` on `WORKER_METRICS_PORT` (9100, inside the Docker network only); give new metric labels a starting 0 in `metrics.py`, or `rate()` misses their first job.
 - `backend/app/events.py` — Live progress between processes. Workers publish each `update_progress` to the Redis channel `podthai:events` after the database write; the API reads it over one connection and hands it to its SSE streams. Pub/Sub can lose events, so each stream also checks the database when nothing has arrived for `PROGRESS_CHECK_SEC`. Publishing must never fail or stall a job.
 - `backend/app/database.py` & `database_pg.py` — Job + pronunciation dictionary store & in-process SSE event broadcaster. `create_job_store` picks SQLite (WAL mode, the default) or PostgreSQL (`DATABASE_URL`, `asyncpg` pool). Both run the same queries, written with `?` placeholders in `database.py`; a new column goes into `_SCHEMA_SQL` there and into `schema_pg.sql`.
+- `backend/app/services/commands.py` — `run_command`, the only place that starts another program (FFmpeg, ffprobe, Tesseract, the VoiceStudio CLI). It stops the program when the job is cancelled or times out.
+- `backend/uv.lock` — The exact versions that Docker, CI and a dev machine install. After editing `pyproject.toml`, run `uv lock`; to take newer versions, `uv lock --upgrade`. Then run the tests and commit the file.
 - `frontend/src/` — React 19 + TypeScript (strict) + Vite + Tailwind CSS v4 studio UI (`PodcastPlayer`, `TranscriptView`, `PipelineStepper`, `PreprocessInspector` + Pronunciation Dictionary, `MetricsPanel`, `LibraryPanel` + Private RSS Feed).
 - `docker-compose.vps.yml` & `infra/vps/Caddyfile` — Public server on one VM ([docs/deploy-azure.md](./docs/deploy-azure.md)): only Caddy publishes ports to the internet. It turns on `MAX_JOBS_PER_HOUR_PER_IP` (counted in Redis, or in memory with the `local` queue) and `MAX_PDF_PAGES`, both off by default. A new endpoint that starts a job must call `_use_job_quota`.
 - `docker-compose.yml`, `docker-compose.observability.yml`, `monitoring/`, `infra/terraform/`, `backend/fly.toml` (deploy from `backend/`), `loadtest/` (k6, Locust, Python benchmark), `.github/workflows/ci.yml` & `cd.yml` — Full multi-container DevOps, Observability, Load Testing, and Cloud IaC stack. Alert rules are in `monitoring/prometheus/alerts.yml`, with tests beside them.
@@ -65,7 +67,7 @@ docker run --rm -v "${PWD}/monitoring/prometheus:/rules:ro" -w /rules --entrypoi
 
 ## Project Editing Workflow & Skill Routing
 
-Follow this 5-step loop whenever editing PodThai Studio so all 6 workspace skills in `.agents/skills/` work together without overlapping or conflicting:
+Follow this 5-step loop whenever editing PodThai Studio so all 8 workspace skills in `.agents/skills/` work together without overlapping or conflicting:
 
 0. **Skill & Plan Announcement Before Editing (Mandatory for non-trivial tasks):** Before editing files on any non-trivial task (beyond a 1–2 line trivial fix), tell the user: (a) which skills will be used and for what, (b) which workspace skills will **not** be used and why, and (c) a short `step → verify` plan. Wait for confirmation before large refactors or structural changes.
 1. **Scope & Think Before Coding (`karpathy-guidelines` + `ponytail`):** Read the touched files, callers, tests, and config first. Surface assumptions or ambiguity before editing; for multi-step changes, state a short `step → verify` plan.
@@ -90,6 +92,8 @@ Follow this 5-step loop whenever editing PodThai Studio so all 6 workspace skill
 | `ui-ux-pro-max` | Targeted UX/a11y bugs or React/Tailwind patterns | Local BM25 lookup (`scripts/search.py`) for WCAG, layout, stack rules |
 | `frontend-design` | Brand-new page/surface or full visual redesign | Distinctive aesthetic direction & two-pass layout plan |
 | `humanizer` | Docs, README, reports, presentation & UI copy | Natural prose without AI tells (never on code) |
+| `ponytail-audit` | Audit rounds in [docs/audit-workflow.md](./docs/audit-workflow.md) | Read-only audit of one part of the system; every finding needs a concrete case |
+| `diagnosing-bugs` | A bug whose cause is not obvious, or that comes and goes | A command that goes red on the bug first, then the cause |
 
 ## Coding Discipline — Ponytail (Always-On)
 
@@ -132,3 +136,4 @@ Never cut: validation at trust boundaries, error handling that prevents data los
 - [GLOSSARY.md](./GLOSSARY.md) — Shared Thai NLP, audio, and DevOps terminology.
 - [docs/roadmap.md](./docs/roadmap.md) — Phased project roadmap and open decisions.
 - [docs/adr/0001-architecture-and-thai-pdf-decisions.md](./docs/adr/0001-architecture-and-thai-pdf-decisions.md) — Key engineering decision records.
+- [docs/adr/0005-phase-5-separate-machines-and-public-server.md](./docs/adr/0005-phase-5-separate-machines-and-public-server.md) — Phase 5 decisions: PostgreSQL, S3 inputs, split workers, Pub/Sub, single VM.

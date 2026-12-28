@@ -16,6 +16,7 @@ import httpx
 from app.config import Settings
 from app.metrics import TTS_CHUNKS_SYNTHESIZED, TTS_FALLBACKS
 from app.models import TTSEngineStatus
+from app.services.commands import run_command
 from app.services.samples import VOICE_OPTIONS
 
 logger = logging.getLogger(__name__)
@@ -70,13 +71,10 @@ async def _convert_audio_to_mp3(src_path: Path, dst_mp3: Path) -> None:
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("ffmpeg binary is required to transcode VoiceStudio WAV to MP3")
-    proc = await asyncio.create_subprocess_exec(
-        ffmpeg, "-y", "-i", str(src_path), "-c:a", "libmp3lame", "-b:a", "192k", str(dst_mp3),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
+    code, _, stderr = await run_command(
+        ffmpeg, "-y", "-i", str(src_path), "-c:a", "libmp3lame", "-b:a", "192k", str(dst_mp3)
     )
-    _, stderr = await proc.communicate()
-    if proc.returncode != 0:
+    if code != 0:
         raise RuntimeError(f"FFmpeg VoiceStudio transcode failed: {stderr.decode(errors='ignore')[-400:]}")
 
 
@@ -133,14 +131,11 @@ async def _synthesize_voicestudio_cli(
         "--speed", f"{speaking_rate:.2f}",
         "--overwrite", "-o", str(tmp_wav), text,
     ]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-    )
-    _, stderr = await asyncio.wait_for(proc.communicate(), timeout=settings.voicestudio_timeout_sec)
-    if proc.returncode != 0 or not tmp_wav.exists() or tmp_wav.stat().st_size < 256:
+    code, _, stderr = await asyncio.wait_for(run_command(*cmd), timeout=settings.voicestudio_timeout_sec)
+    if code != 0 or not tmp_wav.exists() or tmp_wav.stat().st_size < 256:
         tmp_wav.unlink(missing_ok=True)
         raise RuntimeError(
-            f"voicestudio CLI failed (code {proc.returncode}): {stderr.decode(errors='ignore')[-400:]}"
+            f"voicestudio CLI failed (code {code}): {stderr.decode(errors='ignore')[-400:]}"
         )
     await _finalize_wav_output(tmp_wav, output_path)
 
@@ -220,16 +215,13 @@ async def _synthesize_mock(
 
     freq = 392 if any(name in voice for name in ("Ava", "Premwadee", "Taokon")) else 293
     duration = max(0.35, min(2.2, (len(text) / 55.0) / max(0.5, speaking_rate)))
-    proc = await asyncio.create_subprocess_exec(
+    code, _, stderr = await run_command(
         ffmpeg, "-y", "-f", "lavfi",
         "-i", f"sine=frequency={freq}:sample_rate=24000:duration={duration:.3f}",
         "-af", f"volume=0.14,afade=t=in:st=0:d=0.05,afade=t=out:st={max(0.05, duration - 0.06):.3f}:d=0.06",
         "-c:a", "libmp3lame", "-b:a", "128k", str(output_path),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
     )
-    _, stderr = await proc.communicate()
-    if proc.returncode != 0:
+    if code != 0:
         raise RuntimeError(f"FFmpeg mock TTS failed: {stderr.decode(errors='ignore')[-400:]}")
 
 
