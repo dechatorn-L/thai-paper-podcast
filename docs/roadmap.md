@@ -74,8 +74,8 @@
 
 ## หลักฐานการตรวจสอบล่าสุด
 
-- **Backend (2026-12-28):** `ruff check app tests` 0 errors · `pytest` **152/152 passed** (7 เคสรันกับ PostgreSQL 16 จริง และ 1 เคสกับ Redis 7 จริง)
-- **Frontend (2026-12-28):** `tsc --noEmit` 0 errors · `vitest run` **17/17 passed** · `vite build` ผ่าน
+- **Backend (2026-12-28):** `ruff check app tests` 0 errors · `pytest` **154/154 passed** (7 เคสรันกับ PostgreSQL 16 จริง และ 1 เคสกับ Redis 7 จริง)
+- **Frontend (2026-12-28):** `tsc --noEmit` 0 errors · `vitest run` **18/18 passed** · `vite build` ผ่าน
 - **Docker Compose (2026-12-27):** `docker compose config -q` และ `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` ผ่านทั้งคู่
 - **Docker จริง (2026-12-27):** build image ทั้งสามและรัน stack เต็มบน Docker Desktop ผ่านทุก service สร้างตอนด้วยเสียง Edge ยาว 188 วินาทีผ่าน Redis worker (RTF 0.053), เปรียบเทียบ 2 PDF, สังเคราะห์ใหม่, ฟัง เลื่อน ดาวน์โหลดผ่าน API, RSS token และลบไฟล์ใน MinIO ใช้ได้ bucket ไม่เปิดสาธารณะ งานที่ค้างอยู่ทำต่อจนเสร็จหลัง restart worker
 - **Metrics ของ worker (2026-12-27, เฟส 5 งานที่ 1):** รัน worker 2 ตัวบน Docker, Prometheus เห็น `podthai-api` และ `podthai-worker` ทั้ง 2 ตัวเป็น `up` ส่ง 6 งานแล้ว Grafana นับครบ 6 (ตัวละ 3) และ P95 Stage Latency, RTF, TTS Chunks, Fallback กับ Job Submissions มีค่าจริงทุกแผง

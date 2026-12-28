@@ -43,8 +43,8 @@ Convert PDF documents and study notes into natural-sounding Thai **Solo Explaine
 
 ## Evidence on Hand
 
-- **Backend Static & Automated Suite (2026-12-28):** `ruff check app tests` (0 errors); `pytest` (**152/152 passed**, 7 of them against a real PostgreSQL 16 and 1 against a real Redis 7, covering Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
-- **Frontend Verification (2026-12-28):** `tsc --noEmit` (0 errors), `vitest run` (**17/17 passed**), `vite build` (clean production bundle).
+- **Backend Static & Automated Suite (2026-12-28):** `ruff check app tests` (0 errors); `pytest` (**154/154 passed**, 7 of them against a real PostgreSQL 16 and 1 against a real Redis 7, covering Thai NLP regression, PUA/tone-mark repair, Custom Dictionary, PyMuPDF + Vision OCR fallback, VoiceStudio VoxCPM2 HTTP/fallback, S3 SigV4 storage, Multi-PDF comparative synthesis, Active Recall 3.5s pause timing, Private RSS 2.0 token enforcement, SSE streaming, and resynthesis).
+- **Frontend Verification (2026-12-28):** `tsc --noEmit` (0 errors), `vitest run` (**18/18 passed**), `vite build` (clean production bundle).
 - **Docker Config Check (2026-12-27):** `docker compose config -q` (exit code 0) and `docker compose -f docker-compose.yml -f docker-compose.observability.yml config -q` (exit code 0).
 - **Full-Stack Load Test (2026-12-27):** `loadtest/k6-script.js` through nginx on Docker with the mock voice: 25 concurrent users, 3,714 requests, 0 failures, P95 10.57 ms; all 344 submitted episodes finished, at 80 / 151 / 215 per minute with 1 / 2 / 4 `audio-worker` replicas.
 - **Concurrent Load Benchmark (2026-12-24):** `loadtest/run_local_benchmark.py` — **146.5 RPS** (`P95 = 155.71 ms`) on `/api/preprocess/preview`; 8 concurrent Duo/Solo + Active Recall jobs produced **278.72s** audio in **18.96s** (**avg RTF = 0.233x**, **14.7 audio-min/wall-min**).
